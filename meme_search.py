@@ -67,8 +67,19 @@ def _ddg(q):
 
 def _bing(q):
     soup = BeautifulSoup(_get("https://www.bing.com/search", params={"q": q, "setlang": "en", "cc": "US"}).text, "html.parser")
-    for a in soup.select("li.b_algo h2 a"):
-        yield a.get("href", ""), a.get_text(" ", strip=True)
+    found = 0
+    for a in soup.select("li.b_algo h2 a, h2 a[href]"):
+        href = a.get("href", "")
+        if "bing.com/ck/a" in href:                   # ссылка-редирект: настоящий адрес в параметре u в base64
+            u = parse_qs(urlparse(href).query).get("u", [""])[0]
+            if u.startswith("a1"):
+                import base64
+                b = u[2:]
+                href = base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)).decode("utf-8", "ignore")
+        found += 1
+        yield href, a.get_text(" ", strip=True)
+    if not found:
+        log("bing: результатов в разметке нет; заголовок страницы:", soup.title.get_text() if soup.title else "")
 
 
 def _mojeek(q):
