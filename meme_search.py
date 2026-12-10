@@ -175,7 +175,7 @@ def search(query, limit=3):
     local = local_search(q, en)
     out, names = [], set()
     for h in web + local:
-        key = re.sub(r"\W+", "", h["name"].lower())
+        key = re.sub(r"\W+|\b(a|an|the)\b", "", re.sub(r"\(.*?\)", "", h["name"].lower()))
         if key in names:
             continue
         names.add(key)
