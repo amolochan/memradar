@@ -131,7 +131,8 @@ def google(q):
                           params={"token": APIFY_TOKEN, "timeout": 90},
                           json={"queries": f"{q} site:knowyourmeme.com\n{q}", "maxPagesPerQuery": 1, "resultsPerPage": 10,
                                 "countryCode": "us", "languageCode": "en", "mobileResults": False}, timeout=120)
-        r.raise_for_status()
+        if r.status_code >= 400:
+            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:300]}")
         pages = r.json()
     except Exception as e:
         log("Google (Apify):", e)
