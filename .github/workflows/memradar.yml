@@ -57,6 +57,7 @@ jobs:
           OWNER_ID: ${{ secrets.OWNER_ID }}
           REDDIT_CLIENT_ID: ${{ secrets.REDDIT_CLIENT_ID }}
           REDDIT_CLIENT_SECRET: ${{ secrets.REDDIT_CLIENT_SECRET }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           MODE: ${{ inputs.mode || 'auto' }}
           LANG_IN: ${{ inputs.lang || 'all' }}
           COUNT_IN: ${{ inputs.count || '' }}
