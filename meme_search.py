@@ -1,0 +1,146 @@
+"""Поиск мема по описанию: «мем где девушка беззвучно кричит в ванной».
+
+1. Переводим запрос на английский (бесплатный переводчик Google).
+2. Ищем в интернете по Know Your Meme (DuckDuckGo, запасной вариант Bing).
+3. Ищем по своей базе: 236 мемов с русскими описаниями и 7 399 названий Know Your Meme.
+Ключей и денег не нужно.
+"""
+import html as _html
+import json
+import re
+from pathlib import Path
+from urllib.parse import quote, unquote, urlparse, parse_qs
+
+import requests
+from bs4 import BeautifulSoup
+
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+DB = json.loads((Path(__file__).resolve().parent / "memes_db.json").read_text(encoding="utf-8"))
+STOP = set("""мем мема меме мемы мемов мемчик мем где который которая которые как про с со в во на и а но это тот та
+то найди найти знайди покажи дай пожалуйста плиз видео відео де який яка які що про з із та й мені мне
+meme memes the a an of in on with where who is that video find""".split())
+
+
+def log(*a):
+    print("[search]", *a, flush=True)
+
+
+def stems(text, n=5):
+    words = re.findall(r"[a-zа-яёіїєґ0-9]+", (text or "").lower())
+    return {w[:n] for w in words if len(w) > 2 and w not in STOP}
+
+
+def translate(text, to="en"):
+    try:
+        r = requests.get("https://translate.googleapis.com/translate_a/single",
+                         params={"client": "gtx", "sl": "auto", "tl": to, "dt": "t", "q": text},
+                         headers={"User-Agent": UA}, timeout=15)
+        return "".join(x[0] for x in r.json()[0] if x and x[0])
+    except Exception as e:
+        log("перевод:", e)
+        return ""
+
+
+def _kym_norm(url, title):
+    m = re.match(r"https?://(?:www\.)?knowyourmeme\.com/memes/([\w-]+)", url)
+    if not m or m.group(1) in ("all", "popular", "trending", "submissions", "researching", "confirmed"):
+        return None
+    name = re.split(r"\s*[|\-–]\s*Know Your Meme", title)[0].strip()
+    return {"name": _html.unescape(name), "url": f"https://knowyourmeme.com/memes/{m.group(1)}"}
+
+
+def web_search(q):
+    """[(name, url)] страниц Know Your Meme."""
+    hits = []
+    try:
+        r = requests.post("https://html.duckduckgo.com/html/", data={"q": q + " site:knowyourmeme.com"},
+                          headers={"User-Agent": UA}, timeout=20)
+        soup = BeautifulSoup(r.text, "html.parser")
+        for a in soup.select("a.result__a"):
+            href = a.get("href", "")
+            if "uddg=" in href:
+                href = unquote(parse_qs(urlparse(href).query).get("uddg", [""])[0])
+            h = _kym_norm(href, a.get_text(" ", strip=True))
+            if h:
+                hits.append(h)
+    except Exception as e:
+        log("DuckDuckGo:", e)
+    if not hits:
+        try:
+            r = requests.get("https://www.bing.com/search", params={"q": q + " site:knowyourmeme.com", "setlang": "en"},
+                             headers={"User-Agent": UA}, timeout=20)
+            soup = BeautifulSoup(r.text, "html.parser")
+            for a in soup.select("li.b_algo h2 a"):
+                h = _kym_norm(a.get("href", ""), a.get_text(" ", strip=True))
+                if h:
+                    hits.append(h)
+        except Exception as e:
+            log("Bing:", e)
+    out, seen = [], set()
+    for h in hits:
+        if h["url"] not in seen:
+            seen.add(h["url"])
+            out.append(h)
+    return out
+
+
+def local_search(q_ru, q_en):
+    qs, qe = stems(q_ru), stems(q_en)
+    res = []
+    for m in DB["local"]:
+        st = stems(m["n"] + " " + m["e"] + " " + m["t"]) | stems(m["q"])
+        score = len(qs & st) / max(len(qs), 1) + 0.5 * len(qe & st) / max(len(qe), 1)
+        if score >= 0.5:
+            res.append((score, {"name": m["n"], "desc": m["e"], "q": m["q"],
+                                "url": None}))
+    for title, slug in DB["kym"]:
+        st = stems(title)
+        if qe and st:
+            score = len(qe & st) / max(len(st), 2)
+            if score >= 0.6 and len(qe & st) >= 2:
+                res.append((score * 0.9, {"name": title, "desc": "", "q": title,
+                                          "url": f"https://knowyourmeme.com/memes/{slug}"}))
+    res.sort(key=lambda x: -x[0])
+    return [r for _, r in res]
+
+
+def og_image(url):
+    try:
+        r = requests.get(url, headers={"User-Agent": UA}, timeout=15)
+        m = re.search(r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"', r.text)
+        return m.group(1) if m else None
+    except Exception:
+        return None
+
+
+def search(query, limit=3):
+    q = re.sub(r"^\s*(найди|найти|знайди|покажи|find)\s+(мне\s+|мені\s+)?(мем|meme)?\s*", "", query, flags=re.I).strip() or query
+    en = translate(q, "en")
+    log("запрос:", q, "→", en)
+    web = web_search((en or q) + " meme")
+    local = local_search(q, en)
+    out, names = [], set()
+    for h in web + local:
+        key = re.sub(r"\W+", "", h["name"].lower())
+        if key in names:
+            continue
+        names.add(key)
+        out.append(h)
+        if len(out) >= limit:
+            break
+    for h in out:
+        h.setdefault("desc", "")
+        h["q"] = h.get("q") or h["name"]
+        h["yt"] = "https://www.youtube.com/results?search_query=" + quote(h["q"] + " meme")
+        h["tt"] = "https://www.tiktok.com/search?q=" + quote(h["q"] + " meme")
+    if out and out[0].get("url"):
+        out[0]["img"] = og_image(out[0]["url"])
+    return out, en
+
+
+if __name__ == "__main__":
+    import sys
+    res, en = search(" ".join(sys.argv[1:]) or "темнокожая девушка беззвучно кричит в ванной")
+    print(en)
+    for r in res:
+        print(r)

@@ -53,37 +53,33 @@
   },
   "tiktok": {
     "ua": {
-      "profiles": [
-        "dimka_flomaster_7"
-      ],
+      "profiles": [],
       "hashtags": [
         "українськімеми",
         "мемиукраїнською",
         "укрмеми",
-        "гуморукраїнською"
+        "гуморукраїнською",
+        "приколиукраїнською"
       ]
     },
     "ru": {
-      "profiles": [
-        "memoreo1",
-        "iammookki"
-      ],
+      "profiles": [],
       "hashtags": [
         "мемы",
         "приколы",
         "смешноевидео",
-        "мемы2026"
+        "мемы2026",
+        "ржака"
       ]
     },
     "en": {
-      "profiles": [
-        "pubity"
-      ],
+      "profiles": [],
       "hashtags": [
         "memes",
         "funnymemes",
         "dankmemes",
-        "memesdaily"
+        "memesdaily",
+        "relatablememes"
       ]
     }
   }

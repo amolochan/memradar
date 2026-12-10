@@ -10,7 +10,7 @@ on:
         description: "Что сделать"
         type: choice
         default: digest
-        options: [digest, test, auto, command]
+        options: [digest, test, auto, command, search]
       lang:
         description: "Язык подборки"
         type: choice
