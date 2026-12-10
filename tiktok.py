@@ -174,17 +174,17 @@ def fetch_tikwm(spec, hours):
     return out, report
 
 
-def video_url(p):
+def video_url(p, allow_paid=True):
     """Прямая ссылка на mp4 без водяного знака (ссылки TikTok живут недолго, поэтому берём перед отправкой)."""
     try:
         d = _tikwm("", url=p["link"], hd=0)
         if d.get("play"):
-            return d["play"]
+            return d["play"], False
     except Exception as e:
         log("tikwm видео:", e)
-    if APIFY_TOKEN:
-        return download_apify(p["link"])
-    return None
+    if APIFY_TOKEN and allow_paid:
+        return download_apify(p["link"]), True
+    return None, False
 
 
 def fetch(spec, hours):

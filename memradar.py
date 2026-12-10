@@ -411,6 +411,10 @@ def gather(langs, hours, report=None):
     return pool
 
 
+TT_REFRESH = {"on": False}
+TT_DL_PER_DAY = 6       # сколько роликов в сутки можно скачать через Apify ($0.01 за штуку), дальше ссылкой
+
+
 def tiktok_pool(langs, hours, report=None):
     """TikTok платный (Apify) и медленный: список видео обновляем раз в tiktok_every_hours для всех языков сразу,
     между обновлениями берём из кеша."""
@@ -421,7 +425,8 @@ def tiktok_pool(langs, hours, report=None):
         return []
     sig = tiktok.mode() + "|" + json.dumps(spec, sort_keys=True, ensure_ascii=False)
     c = STATE.get("tt") or {}
-    if c.get("sig") != sig or time.time() - c.get("ts", 0) > SET["tiktok_every_hours"] * 3600:
+    if TT_REFRESH["on"] and (c.get("sig") != sig or time.time() - c.get("ts", 0) > SET["tiktok_every_hours"] * 3600):
+        TT_REFRESH["on"] = False                # не больше одного обновления за запуск
         posts, rep = tiktok.fetch(spec, 96)
         c = {"sig": sig, "ts": time.time(), "posts": posts, "report": rep}
         if posts:
@@ -439,7 +444,8 @@ def tiktok_pool(langs, hours, report=None):
         age = int((time.time() - c.get("ts", time.time())) / 60)
         how = "Apify" if not free else "tikwm, без хештегов"
         items = [(k, v) for k, v in (c.get("report") or {}).items() if k.split(" ")[0].lower() in langs]
-        report.append(f"🎵 TikTok ({how}, обновлено {age} мин назад): " +
+        pending = " ⏳ источники изменились, обновлю в ближайшем плановом запуске" if c.get("sig") != sig else ""
+        report.append(f"🎵 TikTok ({how}, обновлено {age} мин назад{pending}): " +
                       (", ".join(f"{k}: {v}" for k, v in items) or "0"))
     return out
 
@@ -567,7 +573,15 @@ def send_post(chat, p, n, cache, kb=None):
         extra["reply_markup"] = json.dumps(kb, ensure_ascii=False)
     j = None
     if p["src"] == "tiktok" and not cache.get(p["id"]):
-        p = dict(p, media=tiktok.video_url(p) or p.get("media"))   # ссылки TikTok живут недолго
+        day = time.strftime("%Y-%m-%d")
+        dl = STATE.get("tt_dl") or {}
+        if dl.get("day") != day:
+            dl = {"day": day, "n": 0}
+        allow = dl["n"] < TT_DL_PER_DAY
+        url, paid = tiktok.video_url(p, allow_paid=allow)
+        dl["n"] += 1 if paid else 0
+        STATE["tt_dl"] = dl
+        p = dict(p, media=url)                  # нет файла: уйдёт ссылкой, Telegram покажет превью
     if cache.get(p["id"]):
         j = tg(method, chat_id=chat, caption=cap, parse_mode="HTML", **{field: cache[p["id"]]}, **extra)
     elif p.get("media"):
@@ -1294,7 +1308,9 @@ def main():
         return merge_mode()
 
     if a.mode == "auto":
+        TT_REFRESH["on"] = True                 # TikTok (платный) обновляем только в плановых запусках: они идут строго по одному
         poll_commands()
+        tiktok_pool(set(LANGS), 24)
         due = time.time() - STATE["last_digest"] >= SET["every_hours"] * 3600 - 600
         if not SET["paused"] and due and recipients():
             STATE["last_digest"] = time.time()
