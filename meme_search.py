@@ -49,6 +49,8 @@ def _kym_norm(url, title):
     if not m or m.group(1) in ("all", "popular", "trending", "submissions", "researching", "confirmed"):
         return None
     name = re.split(r"\s*[|\-–]\s*Know Your Meme", title)[0].strip()
+    if not name or "knowyourmeme" in name.lower() or "›" in name or len(name) > 80:
+        name = m.group(1).replace("-", " ").title()          # заголовок кривой: берём имя из адреса
     return {"name": _html.unescape(name), "url": f"https://knowyourmeme.com/memes/{m.group(1)}"}
 
 
