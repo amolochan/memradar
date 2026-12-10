@@ -749,7 +749,9 @@ def sources_text():
     rd = ", ".join("r/" + x for x in SRC["reddit"]) or "—"
     lines.append(f"👽 Reddit: {rd}" + ("" if REDDIT_ID else " <i>(выключен: нет ключей)</i>"))
     tt = SRC["tiktok"]
-    tt_all = ["@" + x for x in tt["profiles"]] + ["#" + x for x in tt["hashtags"]]
+    q = lambda x: requests.utils.quote(x)
+    tt_all = [f'<a href="https://www.tiktok.com/@{q(x)}">tt/{html.escape(x)}</a>' for x in tt["profiles"]] + \
+             [f'<a href="https://www.tiktok.com/tag/{q(x)}">tt#{html.escape(x)}</a>' for x in tt["hashtags"]]
     note = "" if tiktok.mode() == "apify" else " <i>(бесплатный режим: хештеги не работают, нужен APIFY_TOKEN)</i>"
     lines.append(f"🎵 TikTok (UA): " + (", ".join(tt_all) or "—") + (note if tt_all else ""))
     return "\n".join(lines)
