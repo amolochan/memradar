@@ -417,9 +417,11 @@ def tiktok_pool(hours, report=None):
     c = STATE.get("tt") or {}
     if c.get("sig") != sig or time.time() - c.get("ts", 0) > SET["tiktok_every_hours"] * 3600:
         posts, rep = tiktok.fetch(tt["profiles"], tt["hashtags"] if tiktok.mode() == "apify" else [], 48)
-        if posts or c.get("sig") != sig:
+        if posts:
             c = {"sig": sig, "ts": time.time(), "posts": posts, "report": rep}
             STATE["tt"] = c
+        else:                                   # ничего не пришло: не кешируем, попробуем в следующий запуск
+            c = {"sig": sig, "ts": time.time(), "posts": [], "report": rep}
     cutoff = time.time() - hours * 3600
     posts = [dict(p) for p in c.get("posts", []) if p["ts"] >= cutoff and not junk_reason(p["text"])]
     groups = {}

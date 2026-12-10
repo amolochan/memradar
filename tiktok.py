@@ -107,7 +107,10 @@ def download_apify(url):
 # ---------------------------------------------------------------- tikwm (бесплатно)
 def _tikwm(path, **params):
     r = requests.get("https://www.tikwm.com/api/" + path, params=params, headers={"User-Agent": UA}, timeout=30)
-    j = r.json()
+    try:
+        j = r.json()
+    except ValueError:
+        raise RuntimeError(f"HTTP {r.status_code}, не JSON (похоже, tikwm блокирует серверы GitHub): {r.text[:80]!r}")
     if j.get("code") != 0:
         raise RuntimeError(j.get("msg"))
     time.sleep(1.2)                             # бесплатный лимит: 1 запрос в секунду
