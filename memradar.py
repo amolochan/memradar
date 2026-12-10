@@ -1014,21 +1014,16 @@ def search_reply(chat, query):
     if not res:
         return say("😕 Не нашёл такой мем. Попробуйте описать по-другому: кто в кадре, что делает, "
                    "откуда (фильм, сериал, TikTok).", chat, kb_for(chat))
-    lines = [f"🔎 <b>Нашёл по запросу</b> «{html.escape(query)}»:"]
-    for i, r in enumerate(res, 1):
-        name = html.escape(r["name"])
-        icon = "🎬 " if r.get("kind") == "video" else ""
-        head = f'{icon}<a href="{r["url"]}">{name}</a>' if r.get("url") else f"<b>{name}</b>"
-        desc = f"\n{html.escape(r['desc'][:200])}" if r.get("desc") else ""
-        lines.append(f"\n<b>{i}.</b> {head}{desc}\n"
-                     f'▶️ <a href="{r["yt"]}">YouTube</a> · 🎵 <a href="{r["tt"]}">TikTok</a>')
-    text = "\n".join(lines)
-    img = res[0].get("img")
-    if img and len(text) <= 1000:
-        j = tg("sendPhoto", chat_id=chat, photo=img, caption=text, parse_mode="HTML")
-        if j.get("ok"):
-            return
-    say(text, chat, kb_for(chat))
+    r = res[0]
+    name = html.escape(r["name"])
+    icon = "🎬 " if r.get("kind") == "video" else ""
+    head = (f'{icon}<a href="{r["url"]}">{name}</a>' if r.get("url")
+            else f'<b>{name}</b>\n▶️ <a href="{r["yt"]}">найти видео на YouTube</a>')
+    desc = f"\n<i>{html.escape(r['desc'][:200])}</i>" if r.get("desc") else ""
+    text = f"🔎 «{html.escape(query)}»\n\n{head}{desc}"
+    # превью ссылки включено: Telegram покажет видео с YouTube прямо в чате
+    tg("sendMessage", chat_id=chat, text=text, parse_mode="HTML",
+       reply_markup=json.dumps(kb_for(chat), ensure_ascii=False))
 
 
 def user_request(chat, fn):

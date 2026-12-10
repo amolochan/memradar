@@ -250,24 +250,33 @@ def rerank(q, cands, limit):
     lst = "\n".join(f"{i}. [{c['kind']}, {c.get('lang', '?')}] {c['name']} — {c.get('desc', '')[:160]}" for i, c in enumerate(cands[:25]))
     j = llm_json(
         f"Пользователь ищет мем: «{q}».\nНайденные варианты:\n{lst}\n\n"
-        "Выбери до 5 вариантов, которые лучше всего подходят под описание, от лучшего к худшему. "
-        "Не выбирай то, что явно о другом. Если описание на русском или украинском и есть русскоязычный мем "
+        "Выбери до 3 вариантов, которые действительно являются этим мемом (само видео мема, его шаблон или страница о нём), "
+        "от лучшего к худшему. Не выбирай рекламу, уроки, обзоры программ, комментарии, подборки на другую тему "
+        "и всё, что явно о другом. Если ничего не подходит, верни пустой список. Если описание на русском или украинском и есть русскоязычный мем "
         "с такой фразой или сюжетом, ставь его первым. Ответь только JSON: "
         '{"pick": [номера], "why": {"номер": "почему подходит, 1 короткая фраза по-русски"}}') or {}
-    pick = [i for i in j.get("pick", []) if isinstance(i, int) and 0 <= i < len(cands)]
-    if not pick:
+    log("LLM выбор:", j)
+    if "pick" not in j:                              # Haiku не ответил: берём по порядку
         return cands[:limit]
+    pick = []
+    for i in j.get("pick", []):
+        try:
+            i = int(i)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= i < len(cands):
+            pick.append(i)
+    if not pick:
+        return []                                    # Haiku считает, что ничего не подходит
     out = []
     for i in pick[:limit]:
         c = dict(cands[i])
-        why = (j.get("why") or {}).get(str(i))
-        if why:
-            c["desc"] = why
+        c["desc"] = (j.get("why") or {}).get(str(i), "")       # только пояснение Haiku, без сниппетов с рекламой
         out.append(c)
     return out
 
 
-def search(query, limit=5):
+def search(query, limit=1):
     q = re.sub(r"^\s*(найди|найти|знайди|покажи|find)\s+(мне\s+|мені\s+)?(мем|meme)?\s*", "", query, flags=re.I).strip() or query
     en = translate(q, "en")
     en, guesses, kw = expand(q, en)
@@ -301,6 +310,10 @@ def search(query, limit=5):
             pool.append(h)
     if not ANTHROPIC_KEY and not cyr:                # без Haiku: 3 из KYM/базы + 2 видео-шаблона
         pool = [h for h in pool if h["kind"] != "video"][:limit - 2] + [h for h in pool if h["kind"] == "video"][:2]
+    if not ANTHROPIC_KEY:
+        for h in pool:
+            if h["kind"] != "local":
+                h["desc"] = ""                       # сниппеты из выдачи часто с рекламой: не показываем
     out = rerank(q, pool, limit)
     for h in out:
         h.setdefault("desc", "")
