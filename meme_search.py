@@ -157,6 +157,8 @@ def google(q):
 def web_search(q):
     """[{name, url}] страниц Know Your Meme. Сначала Google через Apify, потом бесплатные поисковики."""
     kym, other = google(q)
+    if not (kym or other) and APIFY_TOKEN:
+        kym, other = google(q)                       # Apify иногда отвечает ошибкой: вторая попытка
     if kym or other:
         return kym + other
     out, seen = [], set()
@@ -206,7 +208,7 @@ def og_image(url):
         return None
 
 
-def search(query, limit=3):
+def search(query, limit=5):
     q = re.sub(r"^\s*(найди|найти|знайди|покажи|find)\s+(мне\s+|мені\s+)?(мем|meme)?\s*", "", query, flags=re.I).strip() or query
     en = translate(q, "en")
     log("запрос:", q, "→", en)
