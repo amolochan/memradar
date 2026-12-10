@@ -1370,6 +1370,7 @@ def main():
     if a.mode == "merge":
         return merge_mode()
     if a.mode == "search":                      # проверка поиска: только в лог, никому не пишет
+        meme_search.DEBUG = True
         res, en = meme_search.search(a.cmd)
         print("EN:", en)
         for r in res:

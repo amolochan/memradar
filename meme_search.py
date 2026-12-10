@@ -21,6 +21,9 @@ STOP = set("""мем мема меме мемы мемов мемчик мем �
 meme memes the a an of in on with where who is that video find""".split())
 
 
+DEBUG = False
+
+
 def log(*a):
     print("[search]", *a, flush=True)
 
@@ -88,10 +91,35 @@ def _mojeek(q):
         yield a.get("href", ""), a.get_text(" ", strip=True)
 
 
+def _yahoo(q):
+    soup = BeautifulSoup(_get("https://search.yahoo.com/search", params={"p": q, "ei": "UTF-8"}).text, "html.parser")
+    for a in soup.select("div.algo h3 a, h3.title a, a[href*='RU=']"):
+        href = a.get("href", "")
+        m = re.search(r"/RU=([^/]+)/", href)
+        if m:
+            href = unquote(m.group(1))
+        yield href, a.get_text(" ", strip=True)
+
+
+def _ddg_lite(q):
+    soup = BeautifulSoup(_get("https://lite.duckduckgo.com/lite/", method="POST", data={"q": q}).text, "html.parser")
+    for a in soup.select("a.result-link, a[href*='uddg=']"):
+        href = a.get("href", "")
+        if "uddg=" in href:
+            href = unquote(parse_qs(urlparse(href).query).get("uddg", [""])[0])
+        yield href, a.get_text(" ", strip=True)
+
+
+def _brave(q):
+    soup = BeautifulSoup(_get("https://search.brave.com/search", params={"q": q, "source": "web"}).text, "html.parser")
+    for a in soup.select("a[href^='https://knowyourmeme.com'], a[href^='https://www.knowyourmeme.com']"):
+        yield a.get("href", ""), a.get_text(" ", strip=True)
+
+
 def web_search(q):
     """[{name, url}] страниц Know Your Meme. Пробуем несколько поисковиков: какой-то да ответит серверу GitHub."""
     out, seen = [], set()
-    for engine in (_ddg, _bing, _mojeek):
+    for engine in (_yahoo, _brave, _ddg_lite, _ddg, _bing):
         try:
             for i, (href, title) in enumerate(engine(q + " site:knowyourmeme.com")):
                 if i < 6:
@@ -102,8 +130,8 @@ def web_search(q):
                     out.append(h)
         except Exception as e:
             log(engine.__name__, "ошибка:", e)
-        if out:
-            log(engine.__name__, "нашёл", len(out))
+        log(engine.__name__, "нашёл", len(out))
+        if out and not DEBUG:
             break
     return out
 
