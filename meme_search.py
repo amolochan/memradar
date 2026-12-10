@@ -121,46 +121,43 @@ def _brave(q):
 APIFY_TOKEN = __import__("os").getenv("APIFY_TOKEN", "").strip()
 
 
-def google(q):
+def google(queries):
     """Google через Apify (apify/google-search-scraper, ≈$0.0035 за страницу выдачи): надёжно работает с серверов GitHub.
-    Возвращает (страницы Know Your Meme, прочие результаты)."""
-    if not APIFY_TOKEN:
-        return [], []
+    Возвращает кандидатов: {name, url, desc, kind: kym|video|other}."""
+    if not APIFY_TOKEN or not queries:
+        return []
     try:
         r = requests.post("https://api.apify.com/v2/acts/apify~google-search-scraper/run-sync-get-dataset-items",
-                          params={"token": APIFY_TOKEN, "timeout": 90},
-                          json={"queries": f"{q} site:knowyourmeme.com\n{q}", "maxPagesPerQuery": 1, "resultsPerPage": 10,
-                                "countryCode": "us", "languageCode": "en", "mobileResults": False}, timeout=120)
+                          params={"token": APIFY_TOKEN, "timeout": 100},
+                          json={"queries": "\n".join(queries), "maxPagesPerQuery": 1, "resultsPerPage": 10,
+                                "countryCode": "us", "languageCode": "en", "mobileResults": False}, timeout=130)
         if r.status_code >= 400:
             raise RuntimeError(f"HTTP {r.status_code}: {r.text[:300]}")
         pages = r.json()
     except Exception as e:
         log("Google (Apify):", e)
-        return [], []
-    kym, other, seen = [], [], set()
+        return []
+    out, seen = [], set()
     for page in pages:
         for o in page.get("organicResults") or []:
-            url, title = o.get("url", ""), o.get("title", "")
+            url, title, snip = o.get("url", ""), o.get("title", ""), o.get("description", "") or ""
             h = _kym_norm(url, title)
-            if h and h["url"] not in seen:
+            if h:
+                h.update(desc=snip, kind="kym")
+            elif re.search(r"youtube\.com/(watch|shorts)|tiktok\.com/@[^/]+/video|tenor\.com/view|giphy\.com/gifs|imgflip\.com", url):
+                name = re.sub(r"\s*[|\-–]\s*(YouTube|TikTok|Tenor|GIPHY|Imgflip).*$", "", _html.unescape(title)).strip()
+                h = {"name": name, "url": url, "desc": snip, "kind": "video"}
+            else:
+                continue
+            if h["url"] not in seen:
                 seen.add(h["url"])
-                kym.append(h)
-            elif not h and re.search(r"youtube\.com/watch|tiktok\.com/@|tenor\.com|giphy\.com|imgflip\.com|reddit\.com/r/", url) \
-                    and url not in seen:
-                seen.add(url)
-                other.append({"name": _html.unescape(re.sub(r"\s*[|\-–]\s*(YouTube|TikTok|Tenor|GIPHY|Imgflip|Reddit).*$", "", title)),
-                              "url": url, "desc": ""})
-    log("Google: KYM", len(kym), "прочее", len(other))
-    return kym, other
+                out.append(h)
+    log("Google:", sum(h["kind"] == "kym" for h in out), "KYM,", sum(h["kind"] == "video" for h in out), "видео")
+    return out
 
 
 def web_search(q):
-    """[{name, url}] страниц Know Your Meme. Сначала Google через Apify, потом бесплатные поисковики."""
-    kym, other = google(q)
-    if not (kym or other) and APIFY_TOKEN:
-        kym, other = google(q)                       # Apify иногда отвечает ошибкой: вторая попытка
-    if kym or other:
-        return kym + other
+    """Запасной вариант без Apify: бесплатные поисковики (с серверов GitHub работают плохо)."""
     out, seen = [], set()
     for engine in (_yahoo, _brave, _ddg_lite, _ddg, _bing):
         try:
@@ -208,29 +205,96 @@ def og_image(url):
         return None
 
 
+ANTHROPIC_KEY = __import__("os").getenv("ANTHROPIC_API_KEY", "").strip()
+LLM_MODEL = __import__("os").getenv("MEME_LLM_MODEL", "claude-haiku-5-5").strip()
+
+
+def llm_json(prompt, max_tokens=600):
+    """Claude Haiku: короткий ответ строго в JSON. Нет ключа или ошибка → None."""
+    if not ANTHROPIC_KEY:
+        return None
+    try:
+        r = requests.post("https://api.anthropic.com/v1/messages", timeout=40,
+                          headers={"x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01",
+                                   "content-type": "application/json"},
+                          json={"model": LLM_MODEL, "max_tokens": max_tokens,
+                                "messages": [{"role": "user", "content": prompt}]})
+        if r.status_code >= 400:
+            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+        text = "".join(b.get("text", "") for b in r.json().get("content", []))
+        m = re.search(r"\{.*\}", text, re.S)
+        return json.loads(m.group(0)) if m else None
+    except Exception as e:
+        log("LLM:", e)
+        return None
+
+
+def expand(q, en):
+    """Haiku угадывает название мема и составляет поисковые запросы."""
+    j = llm_json(
+        "Пользователь ищет интернет-мем по описанию (часто это видео-шаблон для монтажа).\n"
+        f"Описание: «{q}»\n\n"
+        "Ответь только JSON без пояснений:\n"
+        '{"en": "описание на английском, 5-10 слов", '
+        '"guesses": ["до 3 вероятных англ. названий этого мема, как на Know Your Meme или YouTube"], '
+        '"keywords": "3-6 англ. ключевых слов для поиска видео-шаблона"}') or {}
+    guesses = [g for g in j.get("guesses", []) if isinstance(g, str)][:3]
+    return (j.get("en") or en or q), guesses, j.get("keywords") or ""
+
+
+def rerank(q, cands, limit):
+    """Haiku читает заголовки и описания найденного и оставляет то, что совпадает с описанием."""
+    if not cands or not ANTHROPIC_KEY:
+        return cands[:limit]
+    lst = "\n".join(f"{i}. [{c['kind']}] {c['name']} — {c.get('desc', '')[:160]}" for i, c in enumerate(cands[:25]))
+    j = llm_json(
+        f"Пользователь ищет мем: «{q}».\nНайденные варианты:\n{lst}\n\n"
+        "Выбери до 5 вариантов, которые лучше всего подходят под описание, от лучшего к худшему. "
+        "Не выбирай то, что явно о другом. Ответь только JSON: "
+        '{"pick": [номера], "why": {"номер": "почему подходит, 1 короткая фраза по-русски"}}') or {}
+    pick = [i for i in j.get("pick", []) if isinstance(i, int) and 0 <= i < len(cands)]
+    if not pick:
+        return cands[:limit]
+    out = []
+    for i in pick[:limit]:
+        c = dict(cands[i])
+        why = (j.get("why") or {}).get(str(i))
+        if why:
+            c["desc"] = why
+        out.append(c)
+    return out
+
+
 def search(query, limit=5):
     q = re.sub(r"^\s*(найди|найти|знайди|покажи|find)\s+(мне\s+|мені\s+)?(мем|meme)?\s*", "", query, flags=re.I).strip() or query
     en = translate(q, "en")
-    log("запрос:", q, "→", en)
-    web = web_search((en or q) + " meme")
-    log("веб:", [h["name"] for h in web][:6])
-    local = local_search(q, en)
-    out, names = [], set()
-    for h in web + local:
+    en, guesses, kw = expand(q, en)
+    log("запрос:", q, "→", en, "| догадки:", guesses)
+    queries = [f"{en} meme site:knowyourmeme.com",
+               f"{kw or en} meme template green screen site:youtube.com"]
+    queries += [f'"{g}" meme' for g in guesses[:2]]
+    cands = google(queries)
+    if not cands and APIFY_TOKEN:
+        cands = google(queries)                      # Apify иногда отвечает ошибкой: вторая попытка
+    if not cands:
+        cands = [dict(h, kind="kym") for h in web_search(en + " meme")]
+    local = [dict(h, kind="local") for h in local_search(q, en + " " + " ".join(guesses))]
+    # сначала KYM, потом видео-шаблоны, потом своя база; дубли по названию убираем
+    pool, names = [], set()
+    for h in sorted(cands, key=lambda c: {"kym": 0, "video": 1}.get(c["kind"], 2)) + local:
         key = re.sub(r"\W+|\b(a|an|the)\b", "", re.sub(r"\(.*?\)", "", h["name"].lower()))
-        if key in names:
-            continue
-        names.add(key)
-        out.append(h)
-        if len(out) >= limit:
-            break
+        if key and key not in names:
+            names.add(key)
+            pool.append(h)
+    if not ANTHROPIC_KEY:                            # без Haiku: 3 из KYM/базы + 2 видео-шаблона
+        pool = [h for h in pool if h["kind"] != "video"][:limit - 2] + [h for h in pool if h["kind"] == "video"][:2]
+    out = rerank(q, pool, limit)
     for h in out:
         h.setdefault("desc", "")
         h["q"] = h.get("q") or h["name"]
-        h["yt"] = "https://www.youtube.com/results?search_query=" + quote(h["q"] + " meme")
+        h["yt"] = "https://www.youtube.com/results?search_query=" + quote(h["q"] + " meme template")
         h["tt"] = "https://www.tiktok.com/search?q=" + quote(h["q"] + " meme")
-    if out and out[0].get("url"):
-        out[0]["img"] = og_image(out[0]["url"])
+    log("итог:", [h["name"] for h in out])
     return out, en
 
 

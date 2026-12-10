@@ -1017,7 +1017,8 @@ def search_reply(chat, query):
     lines = [f"🔎 <b>Нашёл по запросу</b> «{html.escape(query)}»:"]
     for i, r in enumerate(res, 1):
         name = html.escape(r["name"])
-        head = f'<a href="{r["url"]}">{name}</a>' if r.get("url") else f"<b>{name}</b>"
+        icon = "🎬 " if r.get("kind") == "video" else ""
+        head = f'{icon}<a href="{r["url"]}">{name}</a>' if r.get("url") else f"<b>{name}</b>"
         desc = f"\n{html.escape(r['desc'][:200])}" if r.get("desc") else ""
         lines.append(f"\n<b>{i}.</b> {head}{desc}\n"
                      f'▶️ <a href="{r["yt"]}">YouTube</a> · 🎵 <a href="{r["tt"]}">TikTok</a>')
