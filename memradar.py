@@ -412,7 +412,7 @@ def gather(langs, hours, report=None):
 
 
 TT_REFRESH = {"on": False}
-TT_DL_PER_DAY = 6       # сколько роликов в сутки можно скачать через Apify ($0.01 за штуку), дальше ссылкой
+TT_DL_PER_DAY = 3       # сколько роликов в сутки можно скачать через Apify ($0.01 за штуку), дальше ссылкой
 
 
 def tiktok_pool(langs, hours, report=None):
