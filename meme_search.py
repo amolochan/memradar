@@ -224,7 +224,14 @@ def llm_json(prompt, max_tokens=600):
             raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
         text = "".join(b.get("text", "") for b in r.json().get("content", []))
         m = re.search(r"\{.*\}", text, re.S)
-        return json.loads(m.group(0)) if m else None
+        if not m:
+            log("LLM: нет JSON в ответе:", text[:300])
+            return None
+        try:
+            return json.loads(m.group(0))
+        except ValueError:
+            log("LLM: кривой JSON:", m.group(0)[:300])
+            return None
     except Exception as e:
         log("LLM:", e)
         return None
@@ -254,7 +261,7 @@ def rerank(q, cands, limit):
         "от лучшего к худшему. Не выбирай рекламу, уроки, обзоры программ, комментарии, подборки на другую тему "
         "и всё, что явно о другом. Если ничего не подходит, верни пустой список. Если описание на русском или украинском и есть русскоязычный мем "
         "с такой фразой или сюжетом, ставь его первым. Ответь только JSON: "
-        '{"pick": [номера], "why": {"номер": "почему подходит, 1 короткая фраза по-русски"}}') or {}
+        '{"pick": [номера через запятую], "why": "почему лучший вариант подходит, 1 короткая фраза по-русски"}') or {}
     log("LLM выбор:", j)
     if "pick" not in j:                              # Haiku не ответил: берём по порядку
         return cands[:limit]
@@ -271,7 +278,8 @@ def rerank(q, cands, limit):
     out = []
     for i in pick[:limit]:
         c = dict(cands[i])
-        c["desc"] = (j.get("why") or {}).get(str(i), "")       # только пояснение Haiku, без сниппетов с рекламой
+        why = j.get("why")
+        c["desc"] = why if isinstance(why, str) and not out else ""   # только пояснение Haiku, без сниппетов с рекламой
         out.append(c)
     return out
 
