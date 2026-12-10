@@ -51,7 +51,7 @@ LANGS = ("ru", "ua", "en")
 HELP_OWNER = """<b>Мем-радар</b>: самые залетевшие мемы из Telegram, TikTok, Lemmy и Reddit.
 
 Всё управление — <b>кнопками внизу чата</b>:
-🔥 <b>Топ за сутки</b> · ⚡ <b>Залетает сейчас</b> · 🎬 <b>Только видео</b>
+🔥 <b>Топ за сутки</b> · ⚡ <b>Залетает сейчас</b> · 🎬 <b>Только видео</b> · 🎵 <b>Мемы из TikTok</b>
 📋 <b>Источники</b>: откуда берутся мемы
 ➕ <b>Добавить</b> / ➖ <b>Удалить</b> источник
 ⚙️ <b>Настройки</b>: как часто и сколько присылать, пауза
@@ -62,12 +62,13 @@ HELP_OWNER = """<b>Мем-радар</b>: самые залетевшие мем
 Друзьям отправьте ссылку на бота: после /start они будут получать подборки,
 а источники и настройки меняете только вы."""
 
-HELP_USER = """<b>Мем-радар</b> присылает самые залетевшие мемы из Telegram, Lemmy и Reddit.
+HELP_USER = """<b>Мем-радар</b> присылает самые залетевшие мемы из Telegram, TikTok, Lemmy и Reddit.
 
 📬 Подборка приходит автоматически каждые {every} ч.
 🔥 <b>Топ за сутки</b>: лучшие мемы за 24 часа
 ⚡ <b>Залетает сейчас</b>: что набирает обороты за 4 часа
 🎬 <b>Только видео</b>: для монтажа
+🎵 <b>Мемы из TikTok</b>: лучшие ролики из TikTok за последние дни
 🌐 <b>Языки мемов</b>: выберите, какие присылать — 🇺🇦 / 🇷🇺 / 🇬🇧
 🔕 <b>Отписаться</b>: перестать получать подборки
 
@@ -450,10 +451,10 @@ def tiktok_pool(langs, hours, report=None):
     return out
 
 
-def select(pool, langs, exclude=None, only_video=False):
+def select(pool, langs, exclude=None, only_video=False, only_src=None):
     """Отбирает лучшее: нужные языки, без уже присланного, не больше max_per_source с одного источника."""
     ex = (exclude if exclude is not None else set(STATE["sent"])) | set(STATE.get("junk", []))
-    items = [p for p in pool if p["lang"] in langs and p["id"] not in ex and (not only_video or p["kind"] == "video")]
+    items = [p for p in pool if p["lang"] in langs and p["id"] not in ex and (not only_video or p["kind"] == "video") and (not only_src or p["src"] == only_src)]
     items.sort(key=lambda p: p["score"], reverse=True)
     per, top = {}, []
     for p in items:
@@ -464,9 +465,11 @@ def select(pool, langs, exclude=None, only_video=False):
     return top
 
 
-def collect(lang="all", hours=24, only_video=False, report=None, exclude=None):
+def collect(lang="all", hours=24, only_video=False, report=None, exclude=None, only_src=None):
     langs = as_langs(lang)
-    return select(gather(langs, hours, report), langs, exclude, only_video)
+    if only_src == "tiktok":                       # только TikTok: Telegram и Lemmy не трогаем, так быстрее
+        return select(tiktok_pool(langs, hours, report), langs, exclude, only_video, only_src)
+    return select(gather(langs, hours, report), langs, exclude, only_video, only_src)
 
 
 # ---------------------------------------------------------------- проверка текста на картинке (OCR)
@@ -645,12 +648,12 @@ def mark_blocked(chat):
         log("Подписчик заблокировал бота, отписываю:", chat)
 
 
-def personal_digest(chat, n=None, lang=None, hours=None, only_video=False, title="Топ мемов"):
+def personal_digest(chat, n=None, lang=None, hours=None, only_video=False, title="Топ мемов", only_src=None):
     """lang=None: языки из настроек пользователя; 'ua' и т.п.: разовый выбор (кнопки «Ещё»)."""
     n = n or SET["count"]
     hours = hours or SET["window_hours"]
     langs = as_langs(lang) if lang and lang != "all" else set(user_langs(chat))
-    top = clean(collect(langs, hours, only_video, exclude=set(PRIV["seen"].get(str(chat), []))), n)
+    top = clean(collect(langs, hours, only_video, exclude=set(PRIV["seen"].get(str(chat), [])), only_src=only_src), n)
     if not top:
         return say("Свежих залётов пока нет, загляните чуть позже 🙂", chat)
     deliver([chat], top, n, title)
@@ -683,17 +686,18 @@ B_SRC, B_ADD, B_DEL = "📋 Источники", "➕ Добавить исто�
 B_SET, B_HELP, B_USERS = "⚙️ Настройки", "❓ Помощь", "👥 Подписчики"
 B_UNSUB, B_SUB = "🔕 Отписаться", "🔔 Подписаться"
 B_LANG = "🌐 Языки мемов"
-OWNER_KB = {"keyboard": [[{"text": B_TOP}, {"text": B_HOT}], [{"text": B_VIDEO}, {"text": B_SRC}],
-                         [{"text": B_ADD}, {"text": B_DEL}], [{"text": B_SET}, {"text": B_USERS}],
-                         [{"text": B_LANG}, {"text": B_HELP}]],
+B_TT = "🎵 Мемы из TikTok"
+OWNER_KB = {"keyboard": [[{"text": B_TOP}, {"text": B_HOT}], [{"text": B_VIDEO}, {"text": B_TT}],
+                         [{"text": B_SRC}, {"text": B_SET}], [{"text": B_ADD}, {"text": B_DEL}],
+                         [{"text": B_USERS}, {"text": B_LANG}], [{"text": B_HELP}]],
             "resize_keyboard": True, "is_persistent": True,
             "input_field_placeholder": "Нажмите кнопку или пришлите ссылку на канал"}
 
 
 def user_kb(chat):
     sub = PRIV["subs"].get(str(chat), {}).get("active", False)
-    return {"keyboard": [[{"text": B_TOP}, {"text": B_HOT}], [{"text": B_VIDEO}, {"text": B_LANG}],
-                         [{"text": B_HELP}, {"text": B_UNSUB if sub else B_SUB}]],
+    return {"keyboard": [[{"text": B_TOP}, {"text": B_HOT}], [{"text": B_VIDEO}, {"text": B_TT}],
+                         [{"text": B_LANG}, {"text": B_HELP}], [{"text": B_UNSUB if sub else B_SUB}]],
             "resize_keyboard": True, "is_persistent": True}
 
 
@@ -703,11 +707,11 @@ def kb_for(chat):
 
 FLAGS = {"ru": "🇷🇺 RU", "ua": "🇺🇦 UA", "en": "🇬🇧 EN"}
 OWNER_COMMANDS = [("start", "Меню и кнопки"), ("top", "Топ мемов за сутки"), ("hot", "Что залетает сейчас"),
-                  ("video", "Только видео"), ("sources", "Источники"), ("add", "Добавить источник"),
+                  ("video", "Только видео"), ("tiktok", "Мемы из TikTok"), ("sources", "Источники"), ("add", "Добавить источник"),
                   ("del", "Удалить источник"), ("settings", "Настройки"), ("users", "Подписчики"),
                   ("lang", "Какие мемы присылать: UA/RU/EN"), ("help", "Помощь")]
 USER_COMMANDS = [("start", "Подписаться и открыть меню"), ("top", "Топ мемов за сутки"), ("hot", "Что залетает сейчас"),
-                 ("video", "Только видео"), ("lang", "Какие мемы присылать: UA/RU/EN"), ("stop", "Отписаться"), ("help", "Помощь")]
+                 ("video", "Только видео"), ("tiktok", "Мемы из TikTok"), ("lang", "Какие мемы присылать: UA/RU/EN"), ("stop", "Отписаться"), ("help", "Помощь")]
 
 
 def btn(text, data):
@@ -719,7 +723,7 @@ def ikb(rows):
 
 
 MORE_KB = ikb([[btn("🇷🇺 RU", "top:ru"), btn("🇺🇦 UA", "top:ua"), btn("🇬🇧 EN", "top:en")],
-               [btn("🎬 Видео", "video:all"), btn("⚡ Свежак", "hot:all")]])
+               [btn("🎬 Видео", "video:all"), btn("🎵 TikTok", "tiktok:all"), btn("⚡ Свежак", "hot:all")]])
 
 
 LANG_NAMES = {"ua": "🇺🇦 Українські", "ru": "🇷🇺 Русские", "en": "🇬🇧 Английские"}
@@ -995,7 +999,7 @@ def user_request(chat, fn):
 
 
 # ---------------------------------------------------------------- обработка сообщений и кнопок
-SIMPLE = {B_TOP: "/top", B_HOT: "/hot", B_VIDEO: "/video", B_SRC: "/sources", B_ADD: "/add", B_DEL: "/del",
+SIMPLE = {B_TOP: "/top", B_HOT: "/hot", B_VIDEO: "/video", B_TT: "/tiktok", B_SRC: "/sources", B_ADD: "/add", B_DEL: "/del",
           B_SET: "/settings", B_HELP: "/help", B_USERS: "/users", B_UNSUB: "/stop", B_SUB: "/start", B_LANG: "/lang"}
 
 
@@ -1053,6 +1057,8 @@ def handle(text, chat, name=""):
         return user_request(chat, lambda: personal_digest(chat, n, lang, 4, title="Залетает прямо сейчас"))
     if cmd == "/video":
         return user_request(chat, lambda: personal_digest(chat, n, lang, 24, only_video=True, title="Топ видеомемов"))
+    if cmd == "/tiktok":
+        return user_request(chat, lambda: personal_digest(chat, n, lang, 24, title="Мемы из TikTok", only_src="tiktok"))
     if cmd == "/stop" and not owner:
         if chat in PRIV["subs"]:
             PRIV["subs"][chat]["active"] = False
@@ -1121,8 +1127,10 @@ def handle_cb(data, chat, mid, cb_id=None):
     if chat in PRIV["banned"]:
         return
     kind, _, rest = data.partition(":")
-    if kind in ("top", "hot", "video"):
+    if kind in ("top", "hot", "video", "tiktok"):
         lang = rest if rest in LANGS else "all"
+        if kind == "tiktok":
+            return user_request(chat, lambda: personal_digest(chat, None, lang, 24, title="Мемы из TikTok", only_src="tiktok"))
         if kind == "top":
             return user_request(chat, lambda: personal_digest(chat, None, lang, 24, title=f"Топ мемов {FLAGS.get(lang, '')}".strip()))
         if kind == "hot":
@@ -1311,6 +1319,10 @@ def main():
         TT_REFRESH["on"] = True                 # TikTok (платный) обновляем только в плановых запусках: они идут строго по одному
         poll_commands()
         tiktok_pool(set(LANGS), 24)
+        if STATE.get("kb_ver", 1) < 2:            # разово показать всем новую кнопку
+            STATE["kb_ver"] = 2
+            for c in recipients():
+                say("🆕 Новая кнопка <b>🎵 Мемы из TikTok</b>: лучшие ролики из TikTok на выбранных вами языках.", c, kb_for(c))
         due = time.time() - STATE["last_digest"] >= SET["every_hours"] * 3600 - 600
         if not SET["paused"] and due and recipients():
             STATE["last_digest"] = time.time()
