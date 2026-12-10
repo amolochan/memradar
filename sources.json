@@ -7,49 +7,31 @@
     "paused": false,
     "user_cooldown_min": 0,
     "laugh": "soft",
-    "tiktok_every_hours": 6
+    "tiktok_every_hours": 12
   },
   "telegram": {
     "ru": [
-      "membeztexta",
-      "memreels",
-      "delaimem",
-      "formemas",
-      "pelmems_reels",
-      "reels_memes",
       "video_smeshnye",
       "community_memy",
-      "memes_dvach",
       "memachh",
       "batek_official",
-      "yu6_6kan",
       "prikotik",
-      "brokencats",
       "memyprokotow"
     ],
     "ua": [
       "memargam",
-      "meme4reels",
-      "meme4reels_ua",
-      "ukrainiatrash",
       "dbmua",
-      "ukrainearmedmemes",
-      "smeshinki_net",
       "baba_i_kit",
       "memivshchyna",
-      "jolymemes",
       "bromeeems",
       "blackhumourinua",
       "ukromeme",
       "temna_materiya_ua",
       "anecdotu_e",
-      "makemeukr",
       "postironicpol"
     ],
     "en": [
-      "bestmemes",
-      "dankmemesgang",
-      "FunkJoy"
+      "bestmemes"
     ]
   },
   "lemmy": [
@@ -70,21 +52,47 @@
     "@ukrainiatrash": 1
   },
   "tiktok": {
-    "profiles": [
-      "mem_ostriv",
-      "lol.cuts",
-      "frozimems",
-      "ua.memas",
-      "ukr_memu",
-      "mmm_worm",
-      "dimka_flomaster_7"
-    ],
-    "hashtags": [
-      "українськімеми",
-      "мемиукраїнською",
-      "укрмеми",
-      "гуморукраїнською",
-      "приколиукраїнською"
-    ]
+    "ua": {
+      "profiles": [
+        "dimka_flomaster_7",
+        "ukraine_gumor",
+        "ukrtik",
+        "dexi_xx2"
+      ],
+      "hashtags": [
+        "українськімеми",
+        "мемиукраїнською",
+        "укрмеми",
+        "гуморукраїнською"
+      ]
+    },
+    "ru": {
+      "profiles": [
+        "memoreo1",
+        "iammookki",
+        "hit.ok",
+        "majorka083",
+        "smex__eto"
+      ],
+      "hashtags": [
+        "мемы",
+        "приколы",
+        "смешноевидео",
+        "мемы2026"
+      ]
+    },
+    "en": {
+      "profiles": [
+        "pubity",
+        "memes_artman",
+        "memesme85"
+      ],
+      "hashtags": [
+        "memes",
+        "funnymemes",
+        "dankmemes",
+        "memesdaily"
+      ]
+    }
   }
 }

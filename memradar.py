@@ -115,12 +115,16 @@ STATE.setdefault("offset", 0)
 STATE.setdefault("last_digest", 0)
 SET = SRC.setdefault("settings", {})
 for k, v in {"every_hours": 4, "count": 8, "max_per_source": 2, "window_hours": 24, "paused": False,
-             "user_cooldown_min": 0, "laugh": "strict", "tiktok_every_hours": 6}.items():
+             "user_cooldown_min": 0, "laugh": "strict", "tiktok_every_hours": 12}.items():
     SET.setdefault(k, v)
 SRC.setdefault("telegram", {l: [] for l in LANGS})
 SRC.setdefault("lemmy", [])
 SRC.setdefault("reddit", [])
-SRC.setdefault("tiktok", {"profiles": [], "hashtags": []})
+_tt = SRC.setdefault("tiktok", {})
+if "profiles" in _tt or "hashtags" in _tt:                  # старый формат: всё было в UA
+    _tt = SRC["tiktok"] = {"ua": {"profiles": _tt.get("profiles", []), "hashtags": _tt.get("hashtags", [])}}
+for _l in LANGS:
+    _tt.setdefault(_l, {"profiles": [], "hashtags": []})
 PRIV = decrypt(STATE.get("private"))
 _PRIV_SNAPSHOT = json.dumps(PRIV, sort_keys=True, ensure_ascii=False)
 PRIV.setdefault("subs", {})       # chat_id -> {"name", "since", "last", "active"}
@@ -392,8 +396,7 @@ def gather(langs, hours, report=None):
                 if report is not None:
                     report.append(f"@{ch}: {len(ps)}" + (f" (−{STATS[ch]} не смешно)" if STATS.get(ch) else ""))
                 pool += ps
-    if "ua" in langs:
-        pool += tiktok_pool(hours, report)
+    pool += tiktok_pool(langs, hours, report)
     if "en" in langs:
         for comm in SRC["lemmy"]:
             ps = hot_scores(fetch_lemmy(comm, hours), time.time())
@@ -408,22 +411,24 @@ def gather(langs, hours, report=None):
     return pool
 
 
-def tiktok_pool(hours, report=None):
-    """TikTok дорогой (Apify) и медленный, поэтому список видео обновляем раз в tiktok_every_hours, а между ними берём из кеша."""
-    tt = SRC["tiktok"]
-    if not (tt["profiles"] or tt["hashtags"]):
+def tiktok_pool(langs, hours, report=None):
+    """TikTok платный (Apify) и медленный: список видео обновляем раз в tiktok_every_hours для всех языков сразу,
+    между обновлениями берём из кеша."""
+    free = tiktok.mode() != "apify"
+    spec = {lg: {"profiles": v["profiles"], "hashtags": [] if free else v["hashtags"]}
+            for lg, v in SRC["tiktok"].items() if v["profiles"] or (v["hashtags"] and not free)}
+    if not spec:
         return []
-    sig = tiktok.mode() + "|" + ",".join(sorted(tt["profiles"])) + "|" + ",".join(sorted(tt["hashtags"]))
+    sig = tiktok.mode() + "|" + json.dumps(spec, sort_keys=True, ensure_ascii=False)
     c = STATE.get("tt") or {}
     if c.get("sig") != sig or time.time() - c.get("ts", 0) > SET["tiktok_every_hours"] * 3600:
-        posts, rep = tiktok.fetch(tt["profiles"], tt["hashtags"] if tiktok.mode() == "apify" else [], 96)
+        posts, rep = tiktok.fetch(spec, 96)
+        c = {"sig": sig, "ts": time.time(), "posts": posts, "report": rep}
         if posts:
-            c = {"sig": sig, "ts": time.time(), "posts": posts, "report": rep}
-            STATE["tt"] = c
-        else:                                   # ничего не пришло: не кешируем, попробуем в следующий запуск
-            c = {"sig": sig, "ts": time.time(), "posts": [], "report": rep}
+            STATE["tt"] = c                     # пустой результат не кешируем: попробуем в следующий запуск
     cutoff = time.time() - (hours if hours < 24 else 72) * 3600     # в TikTok ролики залетают днями
-    posts = [dict(p) for p in c.get("posts", []) if p["ts"] >= cutoff and not junk_reason(p["text"])]
+    posts = [dict(p) for p in c.get("posts", [])
+             if p.get("lang", "ua") in langs and p["ts"] >= cutoff and not junk_reason(p["text"])]
     groups = {}
     for p in posts:
         groups.setdefault(p["source"], []).append(p)
@@ -432,9 +437,10 @@ def tiktok_pool(hours, report=None):
         out += hot_scores(g, time.time())
     if report is not None:
         age = int((time.time() - c.get("ts", time.time())) / 60)
-        how = "Apify" if tiktok.mode() == "apify" else "tikwm, без хештегов"
+        how = "Apify" if not free else "tikwm, без хештегов"
+        items = [(k, v) for k, v in (c.get("report") or {}).items() if k.split(" ")[0].lower() in langs]
         report.append(f"🎵 TikTok ({how}, обновлено {age} мин назад): " +
-                      (", ".join(f"{k}: {v}" for k, v in (c.get("report") or {}).items()) or "0"))
+                      (", ".join(f"{k}: {v}" for k, v in items) or "0"))
     return out
 
 
@@ -750,12 +756,13 @@ def sources_text():
     lines.append("🌐 Lemmy: " + (", ".join(SRC["lemmy"]) or "—"))
     rd = ", ".join("r/" + x for x in SRC["reddit"]) or "—"
     lines.append(f"👽 Reddit: {rd}" + ("" if REDDIT_ID else " <i>(выключен: нет ключей)</i>"))
-    tt = SRC["tiktok"]
     q = lambda x: requests.utils.quote(x)
-    tt_all = [f'<a href="https://www.tiktok.com/@{q(x)}">tt/{html.escape(x)}</a>' for x in tt["profiles"]] + \
-             [f'<a href="https://www.tiktok.com/tag/{q(x)}">tt#{html.escape(x)}</a>' for x in tt["hashtags"]]
     note = "" if tiktok.mode() == "apify" else " <i>(бесплатный режим: хештеги не работают, нужен APIFY_TOKEN)</i>"
-    lines.append(f"🎵 TikTok (UA): " + (", ".join(tt_all) or "—") + (note if tt_all else ""))
+    for lg, v in SRC["tiktok"].items():
+        tt_all = [f'<a href="https://www.tiktok.com/@{q(x)}">tt/{html.escape(x)}</a>' for x in v["profiles"]] + \
+                 [f'<a href="https://www.tiktok.com/tag/{q(x)}">tt#{html.escape(x)}</a>' for x in v["hashtags"]]
+        lines.append(f"🎵 TikTok {FLAGS.get(lg, lg)}: " + (", ".join(tt_all) or "—"))
+    lines[-1] += note
     return "\n".join(lines)
 
 
@@ -763,8 +770,9 @@ def del_kb():
     items = [(f"❌ @{c} · {lg.upper()}", f"del:tg:{c}") for lg, ch in SRC["telegram"].items() for c in ch]
     items += [(f"❌ {c}", f"del:lm:{c}") for c in SRC["lemmy"]]
     items += [(f"❌ r/{c}", f"del:rd:{c}") for c in SRC["reddit"]]
-    items += [(f"❌ 🎵@{c}", f"del:tt:@{c}") for c in SRC["tiktok"]["profiles"]]
-    items += [(f"❌ 🎵#{c}", f"del:tt:#{c}") for c in SRC["tiktok"]["hashtags"]]
+    for lg, v in SRC["tiktok"].items():
+        items += [(f"❌ 🎵@{c} · {lg.upper()}", f"del:tt:@{c}") for c in v["profiles"]]
+        items += [(f"❌ 🎵#{c} · {lg.upper()}", f"del:tt:#{c}") for c in v["hashtags"]]
     rows = [[btn(*x) for x in items[i:i + 2]] for i in range(0, len(items), 2)]
     return ikb(rows + [[btn("✅ Готово", "close")]])
 
@@ -881,22 +889,30 @@ def add_reddit(x, chat):
     say(f"✅ Добавил r/{html.escape(x)}" + ("" if REDDIT_ID else "\n⚠️ Reddit заработает, когда добавите ключи (инструкция, шаг 8)."), chat, OWNER_KB)
 
 
-def add_tiktok(x, chat):
+def add_tiktok(x, chat, lang=None):
+    if lang not in LANGS:
+        return say(f"В какой раздел добавить TikTok <b>{html.escape(x)}</b>?", chat,
+                   ikb([[btn(FLAGS[l], f"add:tt:{l}:{x}") for l in LANGS], [btn("✖️ Отмена", "close")]]))
     key, val = ("hashtags", x[1:]) if x.startswith("#") else ("profiles", x.lstrip("@"))
-    if val not in SRC["tiktok"][key]:
-        SRC["tiktok"][key].append(val)
+    for v in SRC["tiktok"].values():                         # источник живёт в одном разделе
+        if val in v[key]:
+            v[key].remove(val)
+    SRC["tiktok"][lang][key].append(val)
     warn = ("\n⚠️ Хештеги работают только через Apify: добавьте секрет APIFY_TOKEN (инструкция, шаг 10)."
             if key == "hashtags" and tiktok.mode() != "apify" else "")
-    say(f"✅ Добавил TikTok {html.escape(x)} в раздел UA. Видео появятся при следующем обновлении TikTok "
-        f"(раз в {SET['tiktok_every_hours']} ч или сразу, если список источников изменился)." + warn, chat, OWNER_KB)
+    say(f"✅ Добавил TikTok {html.escape(x)} в раздел {FLAGS[lang]}. Видео появятся при следующей подборке." + warn,
+        chat, OWNER_KB)
 
 
 def remove_source(typ, name):
     if typ == "tt":
         key, val = ("hashtags", name[1:]) if name.startswith("#") else ("profiles", name.lstrip("@"))
-        before = len(SRC["tiktok"][key])
-        SRC["tiktok"][key] = [x for x in SRC["tiktok"][key] if x != val]
-        return len(SRC["tiktok"][key]) < before
+        found = False
+        for v in SRC["tiktok"].values():
+            if val in v[key]:
+                v[key].remove(val)
+                found = True
+        return found
     if typ == "tg":
         found = False
         for l in SRC["telegram"].values():
@@ -1051,7 +1067,9 @@ def handle(text, chat, name=""):
         if typ == "tg":
             lg = next((x.lower() for x in args[1:] if x.lower() in LANGS), None)
             return add_tg(val, lg, chat) if lg else offer_tg(val, chat)
-        return add_tiktok(val, chat) if typ == "tiktok" else add_lemmy(val, chat) if typ == "lemmy" else add_reddit(val, chat)
+        if typ == "tiktok":
+            return add_tiktok(val, chat, next((x.lower() for x in args[1:] if x.lower() in LANGS), None))
+        return add_lemmy(val, chat) if typ == "lemmy" else add_reddit(val, chat)
     elif cmd == "/del":
         if args:
             src = detect_source(args[0], loose=True)
@@ -1132,9 +1150,9 @@ def handle_cb(data, chat, mid, cb_id=None):
         ask_add(chat) if rest == "add" else say("➖ Нажмите на источник, чтобы удалить его:", chat, del_kb())
     elif kind == "add":
         typ, lg, val = (rest.split(":", 2) + ["", ""])[:3]
-        if typ == "tg" and lg in LANGS and val:
+        if typ in ("tg", "tt") and lg in LANGS and val:
             tg("editMessageReplyMarkup", chat_id=chat, message_id=mid, reply_markup=json.dumps(ikb([])))
-            add_tg(val, lg, chat)
+            add_tg(val, lg, chat) if typ == "tg" else add_tiktok(val, chat, lg)
     elif kind == "del":
         typ, _, val = rest.partition(":")
         ok = remove_source(typ, val)

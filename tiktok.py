@@ -1,4 +1,4 @@
-"""TikTok-источник Мем-радара (только UA).
+"""TikTok-источник Мем-радара: разделы UA, RU, EN.
 
 Список видео:
   • есть секрет APIFY_TOKEN → Apify (актор harshmaur/tiktok-scraper, ~$0.35 за 1000 видео), профили и хештеги;
@@ -60,36 +60,69 @@ def _from_apify(it):
                  ts, vm.get("coverUrl") or vm.get("originalCoverUrl"), media)
 
 
-def fetch_apify(profiles, hashtags, hours, per_profile=6, per_tag=10):
-    since = (datetime.now(timezone.utc) - timedelta(hours=max(hours, 24))).strftime("%Y-%m-%d")
-    out, report = [], {}
+CYR = re.compile(r"[А-Яа-яЁё]")
+LAT = re.compile(r"[A-Za-z]")
+
+
+def lang_ok(text, lang):
+    """Хештеги приносят видео на разных языках: оставляем нужный."""
+    t = re.sub(r"#\S+", " ", text or "")            # сами хештеги не считаем
+    if lang == "ua":
+        return bool(UA_LETTERS.search(t))
+    if lang == "ru":
+        return bool(CYR.search(t)) and not UA_LETTERS.search(t)
+    return bool(LAT.search(t)) and not CYR.search(t)
+
+
+def _since(hours):
+    return (datetime.now(timezone.utc) - timedelta(hours=max(hours, 24))).strftime("%Y-%m-%d")
+
+
+def _job(payload):
+    payload.update({"shouldDownloadVideos": False, "shouldDownloadCovers": False,
+                    "shouldDownloadAvatars": False, "shouldDownloadMusicCovers": False})
+    try:
+        return _apify(payload)
+    except Exception as e:
+        log("Apify ошибка:", e)
+        return []
+
+
+def fetch_apify(spec, hours, per_profile=5, per_tag=8):
+    """spec = {lang: {"profiles": [...], "hashtags": [...]}}. Задания идут параллельно."""
+    from concurrent.futures import ThreadPoolExecutor
+    owner = {p.lower(): lg for lg, v in spec.items() for p in v.get("profiles", [])}
     jobs = []
-    if profiles:
-        jobs.append({"profiles": profiles, "resultsPerPage": per_profile, "profileSorting": "latest",
-                     "excludePinnedPosts": True})
-    if hashtags:
-        jobs.append({"hashtags": hashtags, "resultsPerPage": per_tag})
-    for job in jobs:
-        job.update({"oldestPostDateUnified": since, "shouldDownloadVideos": False, "shouldDownloadCovers": False,
-                    "shouldDownloadAvatars": False, "shouldDownloadMusicCovers": False,
-                    "maxItems": per_profile * len(profiles) + per_tag * len(hashtags)})
-        try:
-            items = _apify(job)
-        except Exception as e:
-            log("Apify ошибка:", e)
-            continue
+    if owner:
+        jobs.append(("profiles", None, {"profiles": list(owner), "resultsPerPage": per_profile, "profileSorting": "latest",
+                                        "excludePinnedPosts": True, "oldestPostDateUnified": _since(hours),
+                                        "maxItems": per_profile * len(owner)}))
+    for lg, v in spec.items():
+        if v.get("hashtags"):
+            jobs.append(("hashtags", lg, {"hashtags": v["hashtags"], "resultsPerPage": per_tag,
+                                          "oldestPostDateUnified": _since(hours), "maxItems": per_tag * len(v["hashtags"])}))
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        results = list(ex.map(lambda j: _job(j[2]), jobs))
+    out, report, seen = [], {}, set()
+    for (kind, lg, _), items in zip(jobs, results):
         for it in items:
             p = _from_apify(it)
-            key = None
-            if "hashtags" in job:
-                if p and not UA_LETTERS.search(p["text"]):
-                    continue                    # хештеги приносят и русский контент: оставляем украинский
-                key = "#хештеги"
-            elif p:
-                key = p["source"]
-            if p:
-                out.append(p)
-                report[key] = report.get(key, 0) + 1
+            if not p or p["id"] in seen:
+                continue
+            if kind == "profiles":
+                p["lang"] = owner.get(p["source"][2:].lower(), "ua")
+                key = f"{p['lang'].upper()} {p['source']}"
+            else:
+                if not lang_ok(p["text"], lg):
+                    continue
+                p["lang"] = lg
+                key = f"{lg.upper()} #хештеги"
+            seen.add(p["id"])
+            out.append(p)
+            report[key] = report.get(key, 0) + 1
+        if kind == "profiles":
+            for name, lg in owner.items():
+                report.setdefault(f"{lg.upper()} 🎵@{name}", 0)
     return out, report
 
 
@@ -117,7 +150,9 @@ def _tikwm(path, **params):
     return j.get("data") or {}
 
 
-def fetch_tikwm(profiles, hours):
+def fetch_tikwm(spec, hours):
+    owner = {p: lg for lg, v in spec.items() for p in v.get("profiles", [])}
+    profiles = list(owner)
     cutoff = time.time() - max(hours, 24) * 3600
     out, report = [], {}
     for name in profiles:
@@ -130,10 +165,12 @@ def fetch_tikwm(profiles, hours):
         for v in vids:
             if v.get("images") or (v.get("create_time") or 0) < cutoff:
                 continue
-            out.append(_post(name, v.get("video_id"), v.get("title"), v.get("play_count"), v.get("digg_count"),
-                             v.get("share_count"), v.get("create_time"), v.get("cover"), v.get("play")))
+            p = _post(name, v.get("video_id"), v.get("title"), v.get("play_count"), v.get("digg_count"),
+                      v.get("share_count"), v.get("create_time"), v.get("cover"), v.get("play"))
+            p["lang"] = owner[name]
+            out.append(p)
             n += 1
-        report["🎵@" + name] = n
+        report[f"{owner[name].upper()} 🎵@{name}"] = n
     return out, report
 
 
@@ -150,7 +187,7 @@ def video_url(p):
     return None
 
 
-def fetch(profiles, hashtags, hours):
+def fetch(spec, hours):
     if APIFY_TOKEN:
-        return fetch_apify(profiles, hashtags, hours)
-    return fetch_tikwm(profiles, hours)
+        return fetch_apify(spec, hours)
+    return fetch_tikwm(spec, hours)
