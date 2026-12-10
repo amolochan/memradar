@@ -121,7 +121,7 @@ def _brave(q):
 APIFY_TOKEN = __import__("os").getenv("APIFY_TOKEN", "").strip()
 
 
-def google(queries):
+def google(queries, lang="en"):
     """Google через Apify (apify/google-search-scraper, ≈$0.0035 за страницу выдачи): надёжно работает с серверов GitHub.
     Возвращает кандидатов: {name, url, desc, kind: kym|video|other}."""
     if not APIFY_TOKEN or not queries:
@@ -130,7 +130,8 @@ def google(queries):
         r = requests.post("https://api.apify.com/v2/acts/apify~google-search-scraper/run-sync-get-dataset-items",
                           params={"token": APIFY_TOKEN, "timeout": 100},
                           json={"queries": "\n".join(queries), "maxPagesPerQuery": 1, "resultsPerPage": 10,
-                                "countryCode": "us", "languageCode": "en", "mobileResults": False}, timeout=130)
+                                "countryCode": "ua" if lang == "ru" else "us", "languageCode": lang,
+                                "mobileResults": False}, timeout=130)
         if r.status_code >= 400:
             raise RuntimeError(f"HTTP {r.status_code}: {r.text[:300]}")
         pages = r.json()
@@ -143,10 +144,10 @@ def google(queries):
             url, title, snip = o.get("url", ""), o.get("title", ""), o.get("description", "") or ""
             h = _kym_norm(url, title)
             if h:
-                h.update(desc=snip, kind="kym")
+                h.update(desc=snip, kind="kym", lang="en")
             elif re.search(r"youtube\.com/(watch|shorts)|tiktok\.com/@[^/]+/video|tenor\.com/view|giphy\.com/gifs|imgflip\.com", url):
                 name = re.sub(r"\s*[|\-–]\s*(YouTube|TikTok|Tenor|GIPHY|Imgflip).*$", "", _html.unescape(title)).strip()
-                h = {"name": name, "url": url, "desc": snip, "kind": "video"}
+                h = {"name": name, "url": url, "desc": snip, "kind": "video", "lang": lang}
             else:
                 continue
             if h["url"] not in seen:
@@ -246,11 +247,12 @@ def rerank(q, cands, limit):
     """Haiku читает заголовки и описания найденного и оставляет то, что совпадает с описанием."""
     if not cands or not ANTHROPIC_KEY:
         return cands[:limit]
-    lst = "\n".join(f"{i}. [{c['kind']}] {c['name']} — {c.get('desc', '')[:160]}" for i, c in enumerate(cands[:25]))
+    lst = "\n".join(f"{i}. [{c['kind']}, {c.get('lang', '?')}] {c['name']} — {c.get('desc', '')[:160]}" for i, c in enumerate(cands[:25]))
     j = llm_json(
         f"Пользователь ищет мем: «{q}».\nНайденные варианты:\n{lst}\n\n"
         "Выбери до 5 вариантов, которые лучше всего подходят под описание, от лучшего к худшему. "
-        "Не выбирай то, что явно о другом. Ответь только JSON: "
+        "Не выбирай то, что явно о другом. Если описание на русском или украинском и есть русскоязычный мем "
+        "с такой фразой или сюжетом, ставь его первым. Ответь только JSON: "
         '{"pick": [номера], "why": {"номер": "почему подходит, 1 короткая фраза по-русски"}}') or {}
     pick = [i for i in j.get("pick", []) if isinstance(i, int) and 0 <= i < len(cands)]
     if not pick:
@@ -270,23 +272,34 @@ def search(query, limit=5):
     en = translate(q, "en")
     en, guesses, kw = expand(q, en)
     log("запрос:", q, "→", en, "| догадки:", guesses)
+    cyr = bool(re.search(r"[а-яёіїєґ]", q, re.I))
     queries = [f"{en} meme site:knowyourmeme.com",
                f"{kw or en} meme template green screen site:youtube.com"]
-    queries += [f'"{g}" meme' for g in guesses[:2]]
-    cands = google(queries)
-    if not cands and APIFY_TOKEN:
-        cands = google(queries)                      # Apify иногда отвечает ошибкой: вторая попытка
+    queries += [f'"{g}" meme' for g in guesses[:1]]
+    ru_queries = [f"{q} мем", f"{q} мем футаж хромакей site:youtube.com"] if cyr else []
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(2) as ex:                # русская и английская выдача параллельно
+        f_ru = ex.submit(google, ru_queries, "ru")
+        f_en = ex.submit(google, queries, "en")
+        ru, en_c = f_ru.result(), f_en.result()
+    if not (ru or en_c) and APIFY_TOKEN:
+        ru, en_c = google(ru_queries, "ru"), google(queries, "en")   # Apify иногда отвечает ошибкой: повтор
+    cands = ru + en_c
     if not cands:
         cands = [dict(h, kind="kym") for h in web_search(en + " meme")]
     local = [dict(h, kind="local") for h in local_search(q, en + " " + " ".join(guesses))]
     # сначала KYM, потом видео-шаблоны, потом своя база; дубли по названию убираем
     pool, names = [], set()
-    for h in sorted(cands, key=lambda c: {"kym": 0, "video": 1}.get(c["kind"], 2)) + local:
+    if cyr:   # спросили по-русски: сначала русская выдача и своя база с русскими описаниями
+        ordered = [h for h in cands if h.get("lang") == "ru"] + local + [h for h in cands if h.get("lang") != "ru"]
+    else:
+        ordered = sorted(cands, key=lambda c: {"kym": 0, "video": 1}.get(c["kind"], 2)) + local
+    for h in ordered:
         key = re.sub(r"\W+|\b(a|an|the)\b", "", re.sub(r"\(.*?\)", "", h["name"].lower()))
         if key and key not in names:
             names.add(key)
             pool.append(h)
-    if not ANTHROPIC_KEY:                            # без Haiku: 3 из KYM/базы + 2 видео-шаблона
+    if not ANTHROPIC_KEY and not cyr:                # без Haiku: 3 из KYM/базы + 2 видео-шаблона
         pool = [h for h in pool if h["kind"] != "video"][:limit - 2] + [h for h in pool if h["kind"] == "video"][:2]
     out = rerank(q, pool, limit)
     for h in out:
