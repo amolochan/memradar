@@ -468,7 +468,7 @@ def select(pool, langs, exclude=None, only_video=False, only_src=None):
         if per.get(p["source"], 0) >= cap:
             continue
         if p["src"] == "tiktok":                   # один и тот же ролик часто перезаливают: сравниваем по подписи
-            key = " ".join(re.sub(r"#\S+|[^\w]+", " ", p["text"].lower()).split())
+            key = " ".join(re.sub(r"[^\w]+", " ", re.sub(r"#\S+", " ", p["text"].lower())).split())
             if len(key) >= 4:
                 if key in texts:
                     continue
