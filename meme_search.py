@@ -207,25 +207,31 @@ def og_image(url):
 
 
 ANTHROPIC_KEY = __import__("os").getenv("ANTHROPIC_API_KEY", "").strip()
-LLM_MODEL = __import__("os").getenv("MEME_LLM_MODEL", "claude-haiku-5-5").strip()
+FAST_MODEL = __import__("os").getenv("MEME_LLM_FAST", "claude-haiku-5-5").strip()     # переформулировать запрос
+SMART_MODEL = __import__("os").getenv("MEME_LLM_SMART", "claude-sonnet-5-5").strip()  # узнать мем и выбрать ролик
+SYSTEM = ("Ты помощник видеомонтажёра. Он ищет интернет-мемы, чтобы вставить их в ролик. Описания мемов бывают грубыми "
+          "или упоминают внешность, это нормально: твоя задача только опознать известный мем. Отвечай строго JSON.")
+NOT_MEME = re.compile(r"истори|разбор|объясн|откуда|происхожд|значени|что значит|топ[ -]?\d|подборк|compilation|history|"
+                      r"explain|origin|meaning|reaction to|реакци[яи] на|обзор|review|tutorial|урок|как сделать|how to", re.I)
 
 
-def llm_json(prompt, max_tokens=600):
-    """Claude Haiku: короткий ответ строго в JSON. Нет ключа или ошибка → None."""
+def llm_json(prompt, model=None, max_tokens=700):
+    """Claude: ответ строго в JSON. Нет ключа или ошибка → None."""
     if not ANTHROPIC_KEY:
         return None
     try:
-        r = requests.post("https://api.anthropic.com/v1/messages", timeout=40,
+        r = requests.post("https://api.anthropic.com/v1/messages", timeout=60,
                           headers={"x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01",
                                    "content-type": "application/json"},
-                          json={"model": LLM_MODEL, "max_tokens": max_tokens,
+                          json={"model": model or FAST_MODEL, "max_tokens": max_tokens, "system": SYSTEM,
                                 "messages": [{"role": "user", "content": prompt}]})
         if r.status_code >= 400:
             raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
-        text = "".join(b.get("text", "") for b in r.json().get("content", []))
+        data = r.json()
+        text = "".join(b.get("text", "") for b in data.get("content", []))
         m = re.search(r"\{.*\}", text, re.S)
         if not m:
-            log("LLM: нет JSON в ответе:", text[:300])
+            log("LLM: нет JSON в ответе, stop_reason =", data.get("stop_reason"), "|", text[:300])
             return None
         try:
             return json.loads(m.group(0))
@@ -237,99 +243,94 @@ def llm_json(prompt, max_tokens=600):
         return None
 
 
-def expand(q, en):
-    """Haiku угадывает название мема и составляет поисковые запросы."""
+def identify(q, cands):
+    """Шаг 1. Умная модель по описанию и найденным заголовкам называет мем (как его зовут в рунете и в англ. интернете)."""
+    lst = "\n".join(f"- {c['name']}" for c in cands[:30])
     j = llm_json(
-        "Пользователь ищет интернет-мем по описанию (часто это видео-шаблон для монтажа).\n"
-        f"Описание: «{q}»\n\n"
-        "Ответь только JSON без пояснений:\n"
-        '{"en": "описание на английском, 5-10 слов", '
-        '"guesses": ["до 3 вероятных англ. названий этого мема, как на Know Your Meme или YouTube"], '
-        '"keywords": "3-6 англ. ключевых слов для поиска видео-шаблона"}') or {}
-    guesses = [g for g in j.get("guesses", []) if isinstance(g, str)][:3]
-    return (j.get("en") or en or q), guesses, j.get("keywords") or ""
+        f"Описание мема от пользователя: «{q}»\n\nЗаголовки, найденные в Google:\n{lst or '(ничего)'}\n\n"
+        "Подумай, какой это известный мем. Учитывай и свои знания, и заголовки. "
+        "Ответь JSON: {\"ru\": \"как этот мем называют в русскоязычном интернете\", "
+        "\"en\": \"каноническое англ. название (как на Know Your Meme)\", "
+        "\"what\": \"что происходит в ролике, 1 фраза по-русски\", \"sure\": true/false}",
+        model=SMART_MODEL, max_tokens=400) or {}
+    log("опознан:", j)
+    return j
 
 
-def rerank(q, cands, limit):
-    """Haiku читает заголовки и описания найденного и оставляет то, что совпадает с описанием."""
-    if not cands or not ANTHROPIC_KEY:
-        return cands[:limit]
-    lst = "\n".join(f"{i}. [{c['kind']}, {c.get('lang', '?')}] {c['name']} — {c.get('desc', '')[:160]}" for i, c in enumerate(cands[:25]))
+def pick_best(q, meme, cands):
+    """Шаг 2. Из найденных роликов выбрать сам мем (оригинал, футаж, хромакей), а не рассказ о нём."""
+    if not cands:
+        return None, ""
+    lst = "\n".join(f"{i}. [{c['kind']}] {c['name']}" for i, c in enumerate(cands[:30]))
     j = llm_json(
-        f"Пользователь ищет мем: «{q}».\nНайденные варианты:\n{lst}\n\n"
-        "Выбери до 3 вариантов, которые действительно являются этим мемом (само видео мема, его шаблон или страница о нём), "
-        "от лучшего к худшему. Не выбирай рекламу, уроки, обзоры программ, комментарии, подборки на другую тему "
-        "и всё, что явно о другом. Если ничего не подходит, верни пустой список. Если описание на русском или украинском и есть русскоязычный мем "
-        "с такой фразой или сюжетом, ставь его первым. Ответь только JSON: "
-        '{"pick": [номера через запятую], "why": "почему лучший вариант подходит, 1 короткая фраза по-русски"}') or {}
-    log("LLM выбор:", j)
-    if "pick" not in j:                              # Haiku не ответил: берём по порядку
-        return cands[:limit]
-    pick = []
-    for i in j.get("pick", []):
-        try:
-            i = int(i)
-        except (TypeError, ValueError):
-            continue
-        if 0 <= i < len(cands):
-            pick.append(i)
-    if not pick:
-        return []                                    # Haiku считает, что ничего не подходит
-    out = []
-    for i in pick[:limit]:
-        c = dict(cands[i])
-        why = j.get("why")
-        c["desc"] = why if isinstance(why, str) and not out else ""   # только пояснение Haiku, без сниппетов с рекламой
-        out.append(c)
+        f"Пользователь ищет мем: «{q}». Скорее всего это: {meme.get('ru', '')} / {meme.get('en', '')} — {meme.get('what', '')}\n\n"
+        f"Найденные ссылки:\n{lst}\n\n"
+        "Выбери ОДНУ ссылку, где лежит сам мем для вставки в монтаж: оригинальный ролик, футаж или хромакей этого мема. "
+        "Не подходят: история мема, разбор, объяснение, подборки, топы, обзоры, реакции, реклама, другие мемы. "
+        "Страница Know Your Meme подходит, только если видео-ролика с самим мемом в списке нет. "
+        "Если подходящей ссылки нет, верни -1. "
+        "Ответь JSON: {\"best\": номер, \"why\": \"почему это тот самый мем, 1 фраза по-русски\"}",
+        model=SMART_MODEL, max_tokens=300) or {}
+    log("выбор:", j)
+    try:
+        i = int(j.get("best", -1))
+    except (TypeError, ValueError):
+        i = -1
+    if 0 <= i < len(cands):
+        return cands[i], j.get("why") if isinstance(j.get("why"), str) else ""
+    return None, ""
+
+
+def dedupe(items):
+    out, seen = [], set()
+    for h in items:
+        key = h["url"] or h["name"].lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(h)
     return out
 
 
 def search(query, limit=1):
-    q = re.sub(r"^\s*(найди|найти|знайди|покажи|find)\s+(мне\s+|мені\s+)?(мем|meme)?\s*", "", query, flags=re.I).strip() or query
-    en = translate(q, "en")
-    en, guesses, kw = expand(q, en)
-    log("запрос:", q, "→", en, "| догадки:", guesses)
-    cyr = bool(re.search(r"[а-яёіїєґ]", q, re.I))
-    queries = [f"{en} meme site:knowyourmeme.com",
-               f"{kw or en} meme template green screen site:youtube.com"]
-    queries += [f'"{g}" meme' for g in guesses[:1]]
-    ru_queries = [f"{q} мем", f"{q} мем футаж хромакей site:youtube.com"] if cyr else []
+    """Возвращает ([лучший вариант], en). Пустой список = не нашёл."""
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(2) as ex:                # русская и английская выдача параллельно
-        f_ru = ex.submit(google, ru_queries, "ru")
-        f_en = ex.submit(google, queries, "en")
-        ru, en_c = f_ru.result(), f_en.result()
-    if not (ru or en_c) and APIFY_TOKEN:
-        ru, en_c = google(ru_queries, "ru"), google(queries, "en")   # Apify иногда отвечает ошибкой: повтор
-    cands = ru + en_c
-    if not cands:
-        cands = [dict(h, kind="kym") for h in web_search(en + " meme")]
-    local = [dict(h, kind="local") for h in local_search(q, en + " " + " ".join(guesses))]
-    # сначала KYM, потом видео-шаблоны, потом своя база; дубли по названию убираем
-    pool, names = [], set()
-    if cyr:   # спросили по-русски: сначала русская выдача и своя база с русскими описаниями
-        ordered = [h for h in cands if h.get("lang") == "ru"] + local + [h for h in cands if h.get("lang") != "ru"]
-    else:
-        ordered = sorted(cands, key=lambda c: {"kym": 0, "video": 1}.get(c["kind"], 2)) + local
-    for h in ordered:
-        key = re.sub(r"\W+|\b(a|an|the)\b", "", re.sub(r"\(.*?\)", "", h["name"].lower()))
-        if key and key not in names:
-            names.add(key)
-            pool.append(h)
-    if not ANTHROPIC_KEY and not cyr:                # без Haiku: 3 из KYM/базы + 2 видео-шаблона
-        pool = [h for h in pool if h["kind"] != "video"][:limit - 2] + [h for h in pool if h["kind"] == "video"][:2]
-    if not ANTHROPIC_KEY:
-        for h in pool:
-            if h["kind"] != "local":
-                h["desc"] = ""                       # сниппеты из выдачи часто с рекламой: не показываем
-    out = rerank(q, pool, limit)
-    for h in out:
-        h.setdefault("desc", "")
-        h["q"] = h.get("q") or h["name"]
-        h["yt"] = "https://www.youtube.com/results?search_query=" + quote(h["q"] + " meme template")
-        h["tt"] = "https://www.tiktok.com/search?q=" + quote(h["q"] + " meme")
-    log("итог:", [h["name"] for h in out])
-    return out, en
+    q = re.sub(r"^\s*(найди|найти|знайди|покажи|find)\s+(мне\s+|мені\s+)?(мем|meme)?\s*", "", query, flags=re.I).strip() or query
+    cyr = bool(re.search(r"[а-яёіїєґ]", q, re.I))
+    en = translate(q, "en") if cyr else q
+    log("запрос:", q, "→", en)
+    # 1) широкий поиск: что это за мем
+    with ThreadPoolExecutor(2) as ex:
+        f1 = ex.submit(google, [f"{q} мем", f"{q} мем site:youtube.com"] if cyr else [], "ru")
+        f2 = ex.submit(google, [f"{en} meme", f"{en} meme site:knowyourmeme.com"], "en")
+        wide = dedupe(f1.result() + f2.result())
+    local = [dict(h, kind="local") for h in local_search(q, en)]
+    if not ANTHROPIC_KEY:                            # без ИИ: первый ролик, который не «история мема», иначе база/KYM
+        for h in wide + local:
+            if not NOT_MEME.search(h["name"]):
+                return [dict(h, desc="", yt="https://www.youtube.com/results?search_query=" + quote(h["name"] + " мем"))], en
+        return [], en
+    meme = identify(q, wide + local)
+    names = [x for x in (meme.get("ru"), meme.get("en")) if isinstance(x, str) and x.strip()]
+    # 2) точный поиск самого ролика по названию мема
+    exact = []
+    if names:
+        ru_q = [f"{meme['ru']} мем футаж", f"{meme['ru']} мем оригинал site:youtube.com"] if meme.get("ru") else []
+        en_q = [f"\"{meme['en']}\" meme green screen site:youtube.com", f"\"{meme['en']}\" meme original video"] if meme.get("en") else []
+        with ThreadPoolExecutor(2) as ex:
+            f1, f2 = ex.submit(google, ru_q, "ru"), ex.submit(google, en_q, "en")
+            exact = f1.result() + f2.result()
+    pool = dedupe(exact + wide)
+    videos = [h for h in pool if h["kind"] == "video" and not NOT_MEME.search(h["name"])]
+    pages = [h for h in pool if h["kind"] == "kym"]
+    best, why = pick_best(q, meme, videos + pages)
+    if not best and pages:
+        best, why = pages[0], meme.get("what", "")
+    if not best:
+        return [], en
+    best = dict(best, desc=why or meme.get("what", ""), meme=" / ".join(names))
+    best["yt"] = "https://www.youtube.com/results?search_query=" + quote((names[0] if names else best["name"]) + " мем футаж")
+    log("итог:", best["name"], best["url"])
+    return [best], en
 
 
 if __name__ == "__main__":

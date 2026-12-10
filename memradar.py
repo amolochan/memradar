@@ -1019,11 +1019,11 @@ def search_reply(chat, query):
     icon = "🎬 " if r.get("kind") == "video" else ""
     head = (f'{icon}<a href="{r["url"]}">{name}</a>' if r.get("url")
             else f'<b>{name}</b>\n▶️ <a href="{r["yt"]}">найти видео на YouTube</a>')
+    meme = f"\nМем: <b>{html.escape(r['meme'])}</b>" if r.get("meme") else ""
     desc = f"\n<i>{html.escape(r['desc'][:200])}</i>" if r.get("desc") else ""
-    text = f"🔎 «{html.escape(query)}»\n\n{head}{desc}"
-    # превью ссылки включено: Telegram покажет видео с YouTube прямо в чате
-    tg("sendMessage", chat_id=chat, text=text, parse_mode="HTML",
-       reply_markup=json.dumps(kb_for(chat), ensure_ascii=False))
+    text = f"🔎 «{html.escape(query)}»{meme}\n\n{head}{desc}"
+    # без превью: в описаниях роликов на YouTube часто реклама и чужие ссылки
+    say(text, chat, kb_for(chat))
 
 
 def user_request(chat, fn):
