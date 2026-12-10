@@ -416,13 +416,13 @@ def tiktok_pool(hours, report=None):
     sig = tiktok.mode() + "|" + ",".join(sorted(tt["profiles"])) + "|" + ",".join(sorted(tt["hashtags"]))
     c = STATE.get("tt") or {}
     if c.get("sig") != sig or time.time() - c.get("ts", 0) > SET["tiktok_every_hours"] * 3600:
-        posts, rep = tiktok.fetch(tt["profiles"], tt["hashtags"] if tiktok.mode() == "apify" else [], 48)
+        posts, rep = tiktok.fetch(tt["profiles"], tt["hashtags"] if tiktok.mode() == "apify" else [], 96)
         if posts:
             c = {"sig": sig, "ts": time.time(), "posts": posts, "report": rep}
             STATE["tt"] = c
         else:                                   # ничего не пришло: не кешируем, попробуем в следующий запуск
             c = {"sig": sig, "ts": time.time(), "posts": [], "report": rep}
-    cutoff = time.time() - hours * 3600
+    cutoff = time.time() - (hours if hours < 24 else 72) * 3600     # в TikTok ролики залетают днями
     posts = [dict(p) for p in c.get("posts", []) if p["ts"] >= cutoff and not junk_reason(p["text"])]
     groups = {}
     for p in posts:
