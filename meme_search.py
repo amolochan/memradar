@@ -118,8 +118,46 @@ def _brave(q):
         yield a.get("href", ""), a.get_text(" ", strip=True)
 
 
+APIFY_TOKEN = __import__("os").getenv("APIFY_TOKEN", "").strip()
+
+
+def google(q):
+    """Google через Apify (apify/google-search-scraper, ≈$0.0035 за страницу выдачи): надёжно работает с серверов GitHub.
+    Возвращает (страницы Know Your Meme, прочие результаты)."""
+    if not APIFY_TOKEN:
+        return [], []
+    try:
+        r = requests.post("https://api.apify.com/v2/acts/apify~google-search-scraper/run-sync-get-dataset-items",
+                          params={"token": APIFY_TOKEN, "timeout": 90},
+                          json={"queries": f"{q} site:knowyourmeme.com\n{q}", "maxPagesPerQuery": 1, "resultsPerPage": 10,
+                                "countryCode": "us", "languageCode": "en", "mobileResults": False}, timeout=120)
+        r.raise_for_status()
+        pages = r.json()
+    except Exception as e:
+        log("Google (Apify):", e)
+        return [], []
+    kym, other, seen = [], [], set()
+    for page in pages:
+        for o in page.get("organicResults") or []:
+            url, title = o.get("url", ""), o.get("title", "")
+            h = _kym_norm(url, title)
+            if h and h["url"] not in seen:
+                seen.add(h["url"])
+                kym.append(h)
+            elif not h and re.search(r"youtube\.com/watch|tiktok\.com/@|tenor\.com|giphy\.com|imgflip\.com|reddit\.com/r/", url) \
+                    and url not in seen:
+                seen.add(url)
+                other.append({"name": _html.unescape(re.sub(r"\s*[|\-–]\s*(YouTube|TikTok|Tenor|GIPHY|Imgflip|Reddit).*$", "", title)),
+                              "url": url, "desc": ""})
+    log("Google: KYM", len(kym), "прочее", len(other))
+    return kym, other
+
+
 def web_search(q):
-    """[{name, url}] страниц Know Your Meme. Пробуем несколько поисковиков: какой-то да ответит серверу GitHub."""
+    """[{name, url}] страниц Know Your Meme. Сначала Google через Apify, потом бесплатные поисковики."""
+    kym, other = google(q)
+    if kym or other:
+        return kym + other
     out, seen = [], set()
     for engine in (_yahoo, _brave, _ddg_lite, _ddg, _bing):
         try:
@@ -172,6 +210,7 @@ def search(query, limit=3):
     en = translate(q, "en")
     log("запрос:", q, "→", en)
     web = web_search((en or q) + " meme")
+    log("веб:", [h["name"] for h in web][:6])
     local = local_search(q, en)
     out, names = [], set()
     for h in web + local:
