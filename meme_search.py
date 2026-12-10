@@ -49,38 +49,49 @@ def _kym_norm(url, title):
     return {"name": _html.unescape(name), "url": f"https://knowyourmeme.com/memes/{m.group(1)}"}
 
 
+def _get(url, **kw):
+    r = requests.request(kw.pop("method", "GET"), url, headers={"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"},
+                         timeout=20, **kw)
+    log(urlparse(url).netloc, r.status_code, len(r.text))
+    return r
+
+
+def _ddg(q):
+    soup = BeautifulSoup(_get("https://html.duckduckgo.com/html/", method="POST", data={"q": q}).text, "html.parser")
+    for a in soup.select("a.result__a"):
+        href = a.get("href", "")
+        if "uddg=" in href:
+            href = unquote(parse_qs(urlparse(href).query).get("uddg", [""])[0])
+        yield href, a.get_text(" ", strip=True)
+
+
+def _bing(q):
+    soup = BeautifulSoup(_get("https://www.bing.com/search", params={"q": q, "setlang": "en", "cc": "US"}).text, "html.parser")
+    for a in soup.select("li.b_algo h2 a"):
+        yield a.get("href", ""), a.get_text(" ", strip=True)
+
+
+def _mojeek(q):
+    soup = BeautifulSoup(_get("https://www.mojeek.com/search", params={"q": q}).text, "html.parser")
+    for a in soup.select("ul.results-standard li a.title, a.title"):
+        yield a.get("href", ""), a.get_text(" ", strip=True)
+
+
 def web_search(q):
-    """[(name, url)] страниц Know Your Meme."""
-    hits = []
-    try:
-        r = requests.post("https://html.duckduckgo.com/html/", data={"q": q + " site:knowyourmeme.com"},
-                          headers={"User-Agent": UA}, timeout=20)
-        soup = BeautifulSoup(r.text, "html.parser")
-        for a in soup.select("a.result__a"):
-            href = a.get("href", "")
-            if "uddg=" in href:
-                href = unquote(parse_qs(urlparse(href).query).get("uddg", [""])[0])
-            h = _kym_norm(href, a.get_text(" ", strip=True))
-            if h:
-                hits.append(h)
-    except Exception as e:
-        log("DuckDuckGo:", e)
-    if not hits:
-        try:
-            r = requests.get("https://www.bing.com/search", params={"q": q + " site:knowyourmeme.com", "setlang": "en"},
-                             headers={"User-Agent": UA}, timeout=20)
-            soup = BeautifulSoup(r.text, "html.parser")
-            for a in soup.select("li.b_algo h2 a"):
-                h = _kym_norm(a.get("href", ""), a.get_text(" ", strip=True))
-                if h:
-                    hits.append(h)
-        except Exception as e:
-            log("Bing:", e)
+    """[{name, url}] страниц Know Your Meme. Пробуем несколько поисковиков: какой-то да ответит серверу GitHub."""
     out, seen = [], set()
-    for h in hits:
-        if h["url"] not in seen:
-            seen.add(h["url"])
-            out.append(h)
+    for engine in (_ddg, _bing, _mojeek):
+        try:
+            for href, title in engine(q + " site:knowyourmeme.com"):
+                h = _kym_norm(href, title)
+                if h and h["url"] not in seen:
+                    seen.add(h["url"])
+                    out.append(h)
+        except Exception as e:
+            log(engine.__name__, "ошибка:", e)
+        if out:
+            log(engine.__name__, "нашёл", len(out))
+            break
     return out
 
 
