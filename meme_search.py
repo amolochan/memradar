@@ -93,7 +93,9 @@ def web_search(q):
     out, seen = [], set()
     for engine in (_ddg, _bing, _mojeek):
         try:
-            for href, title in engine(q + " site:knowyourmeme.com"):
+            for i, (href, title) in enumerate(engine(q + " site:knowyourmeme.com")):
+                if i < 6:
+                    log("  ", href[:100], "|", title[:60])
                 h = _kym_norm(href, title)
                 if h and h["url"] not in seen:
                     seen.add(h["url"])
