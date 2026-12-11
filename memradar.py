@@ -1105,7 +1105,7 @@ def handle(text, chat, name=""):
         if args:
             return user_request(chat, lambda: search_reply(chat, " ".join(args)))
         PRIV["await"][chat] = "search"
-        return say("🔎 Опишите мем своими словами, например:\n<i>девушка беззвучно кричит в ванной</i>\n"
+        return say("🔎 Опишите мем своими словами, например:\n<i>Темнокожая девушка беззвучно кричит в ванной</i>\n"
                    "<i>кот кричит на женщину за столом</i>", chat,
                    {"force_reply": True, "input_field_placeholder": "Опишите мем…"})
     if cmd == "/stop" and not owner:
