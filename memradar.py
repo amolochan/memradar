@@ -428,7 +428,7 @@ def tiktok_pool(langs, hours, report=None):
             for lg, v in SRC["tiktok"].items() if v["profiles"] or (v["hashtags"] and not free)}
     if not spec:
         return []
-    sig = tiktok.mode() + "|" + json.dumps(spec, sort_keys=True, ensure_ascii=False)
+    sig = tiktok.mode() + "|v2|" + json.dumps(spec, sort_keys=True, ensure_ascii=False)   # v2: новые правила сбора
     c = STATE.get("tt") or {}
     if TT_REFRESH["on"] and (c.get("sig") != sig or time.time() - c.get("ts", 0) > SET["tiktok_every_hours"] * 3600):
         TT_REFRESH["on"] = False                # не больше одного обновления за запуск

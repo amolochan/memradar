@@ -64,14 +64,18 @@ CYR = re.compile(r"[А-Яа-яЁё]")
 LAT = re.compile(r"[A-Za-z]")
 
 
+RU_ONLY = re.compile(r"[ыэъёЫЭЪЁ]")
+
+
 def lang_ok(text, lang):
-    """Хештеги приносят видео на разных языках: оставляем нужный."""
-    t = re.sub(r"#\S+", " ", text or "")            # сами хештеги не считаем
+    """Хештеги приносят видео на разных языках: отсеиваем явно чужой язык, остальное оставляем.
+    Раньше требовали украинские буквы в подписи — и теряли ролики, где подпись из одних хештегов или эмодзи."""
+    t = text or ""
     if lang == "ua":
-        return bool(UA_LETTERS.search(t))
+        return bool(UA_LETTERS.search(t)) or not RU_ONLY.search(t)
     if lang == "ru":
-        return bool(CYR.search(t)) and not UA_LETTERS.search(t)
-    return bool(LAT.search(t)) and not CYR.search(t)
+        return not UA_LETTERS.search(t)
+    return not CYR.search(t)
 
 
 def _since(hours):
@@ -88,6 +92,9 @@ def _job(payload):
         return []
 
 
+PER_TAG = {"ua": 15, "ru": 8, "en": 8}   # сколько роликов брать с каждого хештега (UA — главный раздел)
+
+
 def fetch_apify(spec, hours, per_profile=5, per_tag=8):
     """spec = {lang: {"profiles": [...], "hashtags": [...]}}. Задания идут параллельно."""
     from concurrent.futures import ThreadPoolExecutor
@@ -99,12 +106,14 @@ def fetch_apify(spec, hours, per_profile=5, per_tag=8):
                                         "maxItems": per_profile * len(owner)}))
     for lg, v in spec.items():
         if v.get("hashtags"):
-            jobs.append(("hashtags", lg, {"hashtags": v["hashtags"], "resultsPerPage": per_tag,
-                                          "oldestPostDateUnified": _since(hours), "maxItems": per_tag * len(v["hashtags"])}))
+            n = PER_TAG.get(lg, per_tag)
+            jobs.append(("hashtags", lg, {"hashtags": v["hashtags"], "resultsPerPage": n,
+                                          "oldestPostDateUnified": _since(hours), "maxItems": n * len(v["hashtags"])}))
     with ThreadPoolExecutor(max_workers=4) as ex:
         results = list(ex.map(lambda j: _job(j[2]), jobs))
     out, report, seen = [], {}, set()
     for (kind, lg, _), items in zip(jobs, results):
+        log(f"{kind} {lg or ''}: пришло {len(items)}")
         for it in items:
             p = _from_apify(it)
             if not p or p["id"] in seen:
