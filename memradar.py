@@ -628,7 +628,7 @@ def recipients():
     return out
 
 
-def deliver(chats, top, n, title, more=True, cache=None):
+def deliver(chats, top, n, title, more=True, cache=None, more_kb=None):
     cache = {} if cache is None else cache
     for chat in chats:
         if say(f"🔥 <b>{title}</b> · {min(n, len(top))} шт.", chat).get("error_code") == 403:
@@ -651,7 +651,7 @@ def deliver(chats, top, n, title, more=True, cache=None):
             time.sleep(1.0 if len(cache) < i else 0.1)
         else:
             if more:
-                say("Ещё подборку?", chat, MORE_KB)
+                say("Ещё подборку?", chat, more_kb or MORE_KB)
 
 
 def mark_blocked(chat):
@@ -668,8 +668,11 @@ def personal_digest(chat, n=None, lang=None, hours=None, only_video=False, title
     langs = as_langs(lang) if lang and lang != "all" else set(user_langs(chat))
     top = clean(collect(langs, hours, only_video, exclude=set(PRIV["seen"].get(str(chat), [])), only_src=only_src), n)
     if not top:
+        if only_src == "tiktok":
+            return say("Новых TikTok-мемов на этом языке пока нет 🙂 Попробуйте другой язык "
+                       "или загляните после следующего сбора (раз в 12 часов).", chat, TT_MORE_KB)
         return say("Свежих залётов пока нет, загляните чуть позже 🙂", chat)
-    deliver([chat], top, n, title)
+    deliver([chat], top, n, title, more_kb=TT_MORE_KB if only_src == "tiktok" else None)
 
 
 def broadcast(title="Подборка мемов"):
@@ -736,6 +739,7 @@ def ikb(rows):
     return {"inline_keyboard": rows}
 
 
+TT_MORE_KB = ikb([[btn("🇷🇺 RU", "tiktok:ru"), btn("🇺🇦 UA", "tiktok:ua"), btn("🇬🇧 EN", "tiktok:en")]])
 MORE_KB = ikb([[btn("🇷🇺 RU", "top:ru"), btn("🇺🇦 UA", "top:ua"), btn("🇬🇧 EN", "top:en")],
                [btn("🎬 Видео", "video:all"), btn("🎵 TikTok", "tiktok:all"), btn("⚡ Свежак", "hot:all")]])
 
