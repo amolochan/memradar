@@ -1019,7 +1019,10 @@ def search_reply(chat, query):
     icon = "🎬 " if r.get("kind") == "video" else ""
     head = (f'{icon}<a href="{r["url"]}">{name}</a>' if r.get("url")
             else f'<b>{name}</b>\n▶️ <a href="{r["yt"]}">найти видео на YouTube</a>')
-    meme = f"\nМем: <b>{html.escape(r['meme'])}</b>" if r.get("meme") else ""
+    if r.get("meme"):
+        meme = f"\n{'Мем' if r.get('sure') else 'Возможно, это'}: <b>{html.escape(r['meme'])}</b>"
+    else:
+        meme = "\n<i>Точно опознать мем не удалось, вот самое похожее:</i>"
     desc = f"\n<i>{html.escape(r['desc'][:200])}</i>" if r.get("desc") else ""
     text = f"🔎 «{html.escape(query)}»{meme}\n\n{head}{desc}"
     # без превью: в описаниях роликов на YouTube часто реклама и чужие ссылки

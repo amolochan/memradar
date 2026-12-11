@@ -281,11 +281,15 @@ def pick_best(q, meme, cands):
     return None, ""
 
 
+BAD_NAME = re.compile(r"unknown|не удалось|неизвест|не опозна|невідом|n/a", re.I)
+GENERIC = {"memes", "meme", "мемы", "мем", "меми", "comments", "shorts", "youtube", "tiktok", "video", "видео"}
+
+
 def dedupe(items):
     out, seen = [], set()
     for h in items:
         key = h["url"] or h["name"].lower()
-        if key not in seen:
+        if key not in seen and h["name"].strip().lower() not in GENERIC and len(h["name"].strip()) >= 5:
             seen.add(key)
             out.append(h)
     return out
@@ -300,8 +304,8 @@ def search(query, limit=1):
     log("запрос:", q, "→", en)
     # 1) широкий поиск: что это за мем
     with ThreadPoolExecutor(2) as ex:
-        f1 = ex.submit(google, [f"{q} мем", f"{q} мем site:youtube.com"] if cyr else [], "ru")
-        f2 = ex.submit(google, [f"{en} meme", f"{en} meme site:knowyourmeme.com"], "en")
+        f1 = ex.submit(google, [f"{q} мем", f"{q} мем футаж хромакей site:youtube.com"] if cyr else [], "ru")
+        f2 = ex.submit(google, [f"{en} meme", f"{en} meme green screen site:youtube.com"], "en")
         wide = dedupe(f1.result() + f2.result())
     local = [dict(h, kind="local") for h in local_search(q, en)]
     if not ANTHROPIC_KEY:                            # без ИИ: первый ролик, который не «история мема», иначе база/KYM
@@ -310,12 +314,17 @@ def search(query, limit=1):
                 return [dict(h, desc="", yt="https://www.youtube.com/results?search_query=" + quote(h["name"] + " мем"))], en
         return [], en
     meme = identify(q, wide + local)
-    names = [x for x in (meme.get("ru"), meme.get("en")) if isinstance(x, str) and x.strip()]
+    sure = meme.get("sure") is True
+    names = [x for x in (meme.get("ru"), meme.get("en")) if isinstance(x, str) and x.strip() and not BAD_NAME.search(x)]
+    if not names:
+        meme = {"what": q}                            # не опознал: ищем по самому описанию
     # 2) точный поиск самого ролика по названию мема
     exact = []
     if names:
-        ru_q = [f"{meme['ru']} мем футаж", f"{meme['ru']} мем оригинал site:youtube.com"] if meme.get("ru") else []
-        en_q = [f"\"{meme['en']}\" meme green screen site:youtube.com", f"\"{meme['en']}\" meme original video"] if meme.get("en") else []
+        ru_q = [f"{meme['ru']} мем футаж", f"{meme['ru']} мем оригинал site:youtube.com"] \
+            if meme.get("ru") and not BAD_NAME.search(meme["ru"]) else []
+        en_q = [f"\"{meme['en']}\" meme green screen site:youtube.com", f"\"{meme['en']}\" meme original video"] \
+            if meme.get("en") and not BAD_NAME.search(meme["en"]) else []
         with ThreadPoolExecutor(2) as ex:
             f1, f2 = ex.submit(google, ru_q, "ru"), ex.submit(google, en_q, "en")
             exact = f1.result() + f2.result()
@@ -327,7 +336,7 @@ def search(query, limit=1):
         best, why = pages[0], meme.get("what", "")
     if not best:
         return [], en
-    best = dict(best, desc=why or meme.get("what", ""), meme=" / ".join(names))
+    best = dict(best, desc=why or "", meme=" / ".join(names) if names else "", sure=sure and bool(names))
     best["yt"] = "https://www.youtube.com/results?search_query=" + quote((names[0] if names else best["name"]) + " мем футаж")
     log("итог:", best["name"], best["url"])
     return [best], en
