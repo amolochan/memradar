@@ -461,10 +461,7 @@ def select(pool, langs, exclude=None, only_video=False, only_src=None):
     """Отбирает лучшее: нужные языки, без уже присланного, не больше max_per_source с одного источника."""
     ex = (exclude if exclude is not None else set(STATE["sent"])) | set(STATE.get("junk", []))
     items = [p for p in pool if p["lang"] in langs and p["id"] not in ex and (not only_video or p["kind"] == "video") and (not only_src or p["src"] == only_src)]
-    if only_src == "tiktok":                       # кнопка TikTok: по просмотрам, от больших к меньшим
-        items.sort(key=lambda p: p["views"], reverse=True)
-    else:
-        items.sort(key=lambda p: p["score"], reverse=True)
+    items.sort(key=lambda p: p["score"], reverse=True)
     per, top, texts = {}, [], set()
     for p in items:
         cap = 1 if p["src"] == "tiktok" else SET["max_per_source"]
