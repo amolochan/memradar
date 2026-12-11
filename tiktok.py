@@ -68,13 +68,15 @@ RU_ONLY = re.compile(r"[ыэъёЫЭЪЁ]")
 
 
 def lang_ok(text, lang):
-    """Хештеги приносят видео на разных языках: отсеиваем явно чужой язык, остальное оставляем.
-    Раньше требовали украинские буквы в подписи — и теряли ролики, где подпись из одних хештегов или эмодзи."""
+    """Хештеги приносят видео на разных языках: отсеиваем явно чужой язык.
+    Подпись из одних эмодзи или хештегов на нужном языке пропускаем."""
     t = text or ""
+    body = re.sub(r"#\S+", " ", t)                           # подпись без хештегов
+    foreign_en = bool(LAT.search(body)) and not CYR.search(body)  # подпись по-английски
     if lang == "ua":
-        return bool(UA_LETTERS.search(t)) or not RU_ONLY.search(t)
+        return not foreign_en and (bool(UA_LETTERS.search(t)) or not RU_ONLY.search(t))
     if lang == "ru":
-        return not UA_LETTERS.search(t)
+        return not foreign_en and bool(CYR.search(t)) and not UA_LETTERS.search(t)
     return not CYR.search(t)
 
 

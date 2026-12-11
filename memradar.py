@@ -440,6 +440,7 @@ def tiktok_pool(langs, hours, report=None):
     block = set(SRC.get("tiktok_block", []))
     posts = [dict(p) for p in c.get("posts", [])
              if p.get("lang", "ua") in langs and p["ts"] >= cutoff and not junk_reason(p["text"])
+             and tiktok.lang_ok(p["text"], p.get("lang", "ua"))
              and p["views"] >= TT_MIN_PLAYS and p["source"][2:].lower() not in block]
     groups = {}
     for p in posts:
