@@ -215,7 +215,7 @@ NOT_MEME = re.compile(r"истори|разбор|объясн|откуда|пр
                       r"explain|origin|meaning|reaction to|реакци[яи] на|обзор|review|tutorial|урок|как сделать|how to", re.I)
 
 
-def llm_json(prompt, model=None, max_tokens=700):
+def llm_json(prompt, model=None, max_tokens=2000):
     """Claude: ответ строго в JSON. Нет ключа или ошибка → None."""
     if not ANTHROPIC_KEY:
         return None
@@ -252,7 +252,7 @@ def identify(q, cands):
         "Ответь JSON: {\"ru\": \"как этот мем называют в русскоязычном интернете\", "
         "\"en\": \"каноническое англ. название (как на Know Your Meme)\", "
         "\"what\": \"что происходит в ролике, 1 фраза по-русски\", \"sure\": true/false}",
-        model=SMART_MODEL, max_tokens=400) or {}
+        model=SMART_MODEL, max_tokens=4000) or {}
     log("опознан:", j)
     return j
 
@@ -270,7 +270,7 @@ def pick_best(q, meme, cands):
         "Страница Know Your Meme подходит, только если видео-ролика с самим мемом в списке нет. "
         "Если подходящей ссылки нет, верни -1. "
         "Ответь JSON: {\"best\": номер, \"why\": \"почему это тот самый мем, 1 фраза по-русски\"}",
-        model=SMART_MODEL, max_tokens=300) or {}
+        model=SMART_MODEL, max_tokens=4000) or {}
     log("выбор:", j)
     try:
         i = int(j.get("best", -1))
