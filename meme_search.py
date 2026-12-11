@@ -332,8 +332,7 @@ def search(query, limit=1):
     videos = [h for h in pool if h["kind"] == "video" and not NOT_MEME.search(h["name"])]
     pages = [h for h in pool if h["kind"] == "kym"]
     best, why = pick_best(q, meme, videos + pages)
-    if not best and pages:
-        best, why = pages[0], meme.get("what", "")
+    # ИИ сказал «ничего не подходит» — не подсовываем случайную страницу, честно отвечаем «не нашёл»
     if not best:
         return [], en
     best = dict(best, desc=why or "", meme=" / ".join(names) if names else "", sure=sure and bool(names))
