@@ -50,7 +50,8 @@
     "@novinach": 2,
     "@postironicpol": 1,
     "@ukrainiatrash": 1,
-    "🎵@frewwwwe": 1
+    "🎵@frewwwwe": 1,
+    "🎵@maksleooolleo": 1
   },
   "tiktok": {
     "ua": {
@@ -90,6 +91,7 @@
     }
   },
   "tiktok_block": [
-    "frewwwwe"
+    "frewwwwe",
+    "maksleooolleo"
   ]
 }
