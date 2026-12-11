@@ -119,7 +119,7 @@ STATE.setdefault("offset", 0)
 STATE.setdefault("last_digest", 0)
 SET = SRC.setdefault("settings", {})
 for k, v in {"every_hours": 4, "count": 8, "max_per_source": 2, "window_hours": 24, "paused": False,
-             "user_cooldown_min": 0, "laugh": "strict", "tiktok_every_hours": 12}.items():
+             "user_cooldown_min": 0, "laugh": "strict", "tiktok_every_hours": 24}.items():
     SET.setdefault(k, v)
 SRC.setdefault("telegram", {l: [] for l in LANGS})
 SRC.setdefault("lemmy", [])
@@ -670,7 +670,7 @@ def personal_digest(chat, n=None, lang=None, hours=None, only_video=False, title
     if not top:
         if only_src == "tiktok":
             return say("Новых TikTok-мемов на этом языке пока нет 🙂 Попробуйте другой язык "
-                       "или загляните после следующего сбора (раз в 12 часов).", chat, TT_MORE_KB)
+                       f"или загляните после следующего сбора (раз в {SET['tiktok_every_hours']} ч).", chat, TT_MORE_KB)
         return say("Свежих залётов пока нет, загляните чуть позже 🙂", chat)
     deliver([chat], top, n, title, more_kb=TT_MORE_KB if only_src == "tiktok" else None)
 

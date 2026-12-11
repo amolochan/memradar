@@ -7,7 +7,7 @@
     "paused": false,
     "user_cooldown_min": 10,
     "laugh": "soft",
-    "tiktok_every_hours": 12
+    "tiktok_every_hours": 24
   },
   "telegram": {
     "ru": [
