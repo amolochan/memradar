@@ -204,8 +204,10 @@ def direct_download(link):
                [u for b in v.get("bitrateInfo", []) for u in (b.get("PlayAddr", {}).get("UrlList") or [])]
         for u in [x for x in urls if x]:
             vr = sess.get(u, timeout=60, headers={"Range": "bytes=0-"})
-            if vr.status_code in (200, 206) and len(vr.content) > 50_000 and len(vr.content) < 49_000_000:
-                return vr.content
+            c = vr.content
+            if vr.status_code in (200, 206) and c[4:8] == b"ftyp" and 50_000 < len(c) < 49_000_000:
+                log(f"tiktok.com: скачал бесплатно {len(c) // 1024} КБ")
+                return c
             log("tiktok.com: видео HTTP", vr.status_code, len(vr.content))
     except Exception as e:
         log("tiktok.com:", e)

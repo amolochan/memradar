@@ -595,7 +595,12 @@ def send_post(chat, p, n, cache, kb=None):
         if dl.get("day") != day:
             dl = {"day": day, "n": 0}
         allow = dl["n"] < TT_DL_PER_DAY
-        url, paid = tiktok.video_url(p, allow_paid=allow)
+        data = tiktok.direct_download(p["link"])             # бесплатно, напрямую с tiktok.com
+        if data:
+            MEDIA[p["link"]] = data
+            url, paid = p["link"], False
+        else:
+            url, paid = tiktok.video_url(p, allow_paid=allow)
         dl["n"] += 1 if paid else 0
         STATE["tt_dl"] = dl
         p = dict(p, media=url)                  # нет файла: уйдёт ссылкой, Telegram покажет превью
