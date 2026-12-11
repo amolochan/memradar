@@ -185,6 +185,33 @@ def fetch_tikwm(spec, hours):
     return out, report
 
 
+def direct_download(link):
+    """Бесплатно: открываем страницу ролика на tiktok.com, берём адрес видео из встроенных данных
+    и скачиваем его с теми же куками. Возвращает байты mp4 или None."""
+    import json as _json
+    sess = requests.Session()
+    sess.headers.update({"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9", "Referer": "https://www.tiktok.com/"})
+    try:
+        r = sess.get(link, timeout=25)
+        m = re.search(r'<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>(.*?)</script>', r.text, re.S)
+        if not m:
+            log("tiktok.com: нет данных на странице, HTTP", r.status_code, len(r.text))
+            return None
+        d = _json.loads(m.group(1))
+        item = d["__DEFAULT_SCOPE__"]["webapp.video-detail"]["itemInfo"]["itemStruct"]
+        v = item.get("video", {})
+        urls = [v.get("playAddr"), v.get("downloadAddr")] + \
+               [u for b in v.get("bitrateInfo", []) for u in (b.get("PlayAddr", {}).get("UrlList") or [])]
+        for u in [x for x in urls if x]:
+            vr = sess.get(u, timeout=60, headers={"Range": "bytes=0-"})
+            if vr.status_code in (200, 206) and len(vr.content) > 50_000 and len(vr.content) < 49_000_000:
+                return vr.content
+            log("tiktok.com: видео HTTP", vr.status_code, len(vr.content))
+    except Exception as e:
+        log("tiktok.com:", e)
+    return None
+
+
 def video_url(p, allow_paid=True):
     """Прямая ссылка на mp4 без водяного знака (ссылки TikTok живут недолго, поэтому берём перед отправкой)."""
     try:

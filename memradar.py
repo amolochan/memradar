@@ -1363,7 +1363,7 @@ def merge_mode():
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", default="auto", choices=["auto", "digest", "command", "test", "merge", "search"])
+    ap.add_argument("--mode", default="auto", choices=["auto", "digest", "command", "test", "merge", "search", "ttprobe"])
     ap.add_argument("--cmd", default="")
     ap.add_argument("--lang", default="all")
     ap.add_argument("--count", default="")
@@ -1373,6 +1373,12 @@ def main():
         sys.exit("Нет BOT_TOKEN: добавьте его в Settings -> Secrets and variables -> Actions (инструкция, шаг 5).")
     if a.mode == "merge":
         return merge_mode()
+    if a.mode == "ttprobe":                     # проверка бесплатного скачивания TikTok: только в лог
+        posts = [p for p in (STATE.get("tt") or {}).get("posts", [])][:3]
+        for p in posts:
+            b = tiktok.direct_download(p["link"])
+            print("ttprobe", p["link"], "→", len(b) if b else None)
+        return
     if a.mode == "search":                      # проверка поиска: только в лог, никому не пишет
         meme_search.DEBUG = True
         res, en = meme_search.search(a.cmd)
