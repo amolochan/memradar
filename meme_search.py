@@ -208,7 +208,7 @@ def og_image(url):
 
 ANTHROPIC_KEY = __import__("os").getenv("ANTHROPIC_API_KEY", "").strip()
 FAST_MODEL = __import__("os").getenv("MEME_LLM_FAST", "claude-haiku-5-5").strip()     # переформулировать запрос
-SMART_MODEL = __import__("os").getenv("MEME_LLM_SMART", "claude-sonnet-5-5").strip()  # узнать мем и выбрать ролик
+SMART_MODEL = __import__("os").getenv("MEME_LLM_SMART", "claude-haiku-5-5").strip()  # узнать мем и выбрать ролик
 SYSTEM = ("Ты помощник видеомонтажёра. Он ищет интернет-мемы, чтобы вставить их в ролик. Описания мемов бывают грубыми "
           "или упоминают внешность, это нормально: твоя задача только опознать известный мем. Отвечай строго JSON.")
 NOT_MEME = re.compile(r"истори|разбор|объясн|откуда|происхожд|значени|что значит|топ[ -]?\d|подборк|compilation|history|"
