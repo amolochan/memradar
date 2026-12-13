@@ -54,6 +54,7 @@ HELP_OWNER = """<b>Мем-радар</b>: самые залетевшие мем
 Всё управление — <b>кнопками внизу чата</b>:
 🔥 <b>Топ за сутки</b> · ⚡ <b>Залетает сейчас</b> · 🎬 <b>Только видео</b> · 🎵 <b>Мемы из TikTok</b>
 🔎 <b>Найти мем</b>: или просто напишите описание мема в чат
+📣 <b>Написать подписчикам</b>: сообщение всем, ответы придут сюда
 📋 <b>Источники</b>: откуда берутся мемы
 ➕ <b>Добавить</b> / ➖ <b>Удалить</b> источник
 ⚙️ <b>Настройки</b>: как часто и сколько присылать, пауза
@@ -710,9 +711,12 @@ B_UNSUB, B_SUB = "🔕 Отписаться", "🔔 Подписаться"
 B_LANG = "🌐 Языки мемов"
 B_TT = "🎵 Мемы из TikTok"
 B_FIND = "🔎 Найти мем"
+B_POST = "📣 Написать подписчикам"
+B_FB = "💬 Написать автору"
 OWNER_KB = {"keyboard": [[{"text": B_TOP}, {"text": B_HOT}], [{"text": B_VIDEO}, {"text": B_TT}],
                          [{"text": B_SRC}, {"text": B_SET}], [{"text": B_ADD}, {"text": B_DEL}],
-                         [{"text": B_USERS}, {"text": B_LANG}], [{"text": B_FIND}, {"text": B_HELP}]],
+                         [{"text": B_USERS}, {"text": B_LANG}], [{"text": B_FIND}, {"text": B_POST}],
+                         [{"text": B_HELP}]],
             "resize_keyboard": True, "is_persistent": True,
             "input_field_placeholder": "Нажмите кнопку или пришлите ссылку на канал"}
 
@@ -720,7 +724,8 @@ OWNER_KB = {"keyboard": [[{"text": B_TOP}, {"text": B_HOT}], [{"text": B_VIDEO},
 def user_kb(chat):
     sub = PRIV["subs"].get(str(chat), {}).get("active", False)
     return {"keyboard": [[{"text": B_TOP}, {"text": B_HOT}], [{"text": B_VIDEO}, {"text": B_TT}],
-                         [{"text": B_FIND}, {"text": B_LANG}], [{"text": B_HELP}, {"text": B_UNSUB if sub else B_SUB}]],
+                         [{"text": B_FIND}, {"text": B_LANG}], [{"text": B_FB}, {"text": B_HELP}],
+                         [{"text": B_UNSUB if sub else B_SUB}]],
             "resize_keyboard": True, "is_persistent": True}
 
 
@@ -730,11 +735,11 @@ def kb_for(chat):
 
 FLAGS = {"ru": "🇷🇺 RU", "ua": "🇺🇦 UA", "en": "🇬🇧 EN"}
 OWNER_COMMANDS = [("start", "Меню и кнопки"), ("top", "Топ мемов за сутки"), ("hot", "Что залетает сейчас"),
-                  ("video", "Только видео"), ("tiktok", "Мемы из TikTok"), ("find", "Найти мем по описанию"), ("sources", "Источники"), ("add", "Добавить источник"),
+                  ("video", "Только видео"), ("tiktok", "Мемы из TikTok"), ("find", "Найти мем по описанию"), ("post", "Написать подписчикам"), ("sources", "Источники"), ("add", "Добавить источник"),
                   ("del", "Удалить источник"), ("settings", "Настройки"), ("users", "Подписчики"),
                   ("lang", "Какие мемы присылать: UA/RU/EN"), ("help", "Помощь")]
 USER_COMMANDS = [("start", "Подписаться и открыть меню"), ("top", "Топ мемов за сутки"), ("hot", "Что залетает сейчас"),
-                 ("video", "Только видео"), ("tiktok", "Мемы из TikTok"), ("find", "Найти мем по описанию"), ("lang", "Какие мемы присылать: UA/RU/EN"), ("stop", "Отписаться"), ("help", "Помощь")]
+                 ("video", "Только видео"), ("tiktok", "Мемы из TikTok"), ("find", "Найти мем по описанию"), ("feedback", "Написать автору бота"), ("lang", "Какие мемы присылать: UA/RU/EN"), ("stop", "Отписаться"), ("help", "Помощь")]
 
 
 def btn(text, data):
@@ -1012,6 +1017,50 @@ def cooldown_left(chat):
     return max(0, int(s.get("last", 0) + SET["user_cooldown_min"] * 60 - time.time()))
 
 
+FB_KB = ikb([[btn("💬 Ответить автору", "fb")]])
+
+
+def post_preview(chat, text):
+    PRIV["draft"] = text[:3500]
+    n = len([c for c in recipients() if c != chat])
+    say(f"<b>Так увидят подписчики:</b>\n\n📣 <b>Сообщение от автора бота</b>\n\n{html.escape(PRIV['draft'])}",
+        chat, ikb([[btn(f"✅ Отправить ({n} чел.)", "post:send"), btn("✖️ Отмена", "post:cancel")]]))
+
+
+def post_send(chat):
+    text = PRIV.pop("draft", None)
+    if not text:
+        return say("Черновик не найден, нажмите «📣 Написать подписчикам» ещё раз.", chat, OWNER_KB)
+    ok = fail = 0
+    for c in recipients():
+        if c == chat:
+            continue
+        j = say(f"📣 <b>Сообщение от автора бота</b>\n\n{html.escape(text)}", c, FB_KB) or {}
+        if j.get("ok"):
+            ok += 1
+        else:
+            fail += 1
+            if j.get("error_code") == 403 and c in PRIV["subs"]:
+                PRIV["subs"][c]["active"] = False          # заблокировал бота
+    say(f"✅ Отправлено: {ok}" + (f", не дошло: {fail} (заблокировали бота)" if fail else "") +
+        "\nОтветы придут сюда, под каждым будет кнопка «↩️ Ответить».", chat, OWNER_KB)
+
+
+def feedback_send(chat, name, text):
+    owner = owner_chat()
+    if not owner:
+        return say("Сейчас не получится отправить, попробуйте позже.", chat, kb_for(chat))
+    who = html.escape(name or PRIV["subs"].get(chat, {}).get("name") or chat)
+    say(f"💬 <b>Сообщение от {who}</b> (id {chat}):\n\n{html.escape(text[:3500])}", owner,
+        ikb([[btn("↩️ Ответить", f"rpl:{chat}"), btn("🚫 Заблокировать", f"ban:{chat}")]]))
+    say("✅ Отправил автору. Ответ придёт сюда.", chat, kb_for(chat))
+
+
+def owner_reply(chat, to, text):
+    j = say(f"💬 <b>Ответ автора бота:</b>\n\n{html.escape(text[:3500])}", to, FB_KB) or {}
+    say("✅ Ответ отправлен." if j.get("ok") else "⚠️ Не дошло: пользователь заблокировал бота.", chat, OWNER_KB)
+
+
 def search_reply(chat, query):
     query = query.strip()[:300]
     if len(query) < 3:
@@ -1050,7 +1099,7 @@ def user_request(chat, fn):
 
 
 # ---------------------------------------------------------------- обработка сообщений и кнопок
-SIMPLE = {B_TOP: "/top", B_HOT: "/hot", B_VIDEO: "/video", B_TT: "/tiktok", B_FIND: "/find", B_SRC: "/sources", B_ADD: "/add", B_DEL: "/del",
+SIMPLE = {B_TOP: "/top", B_HOT: "/hot", B_VIDEO: "/video", B_TT: "/tiktok", B_FIND: "/find", B_POST: "/post", B_FB: "/feedback", B_SRC: "/sources", B_ADD: "/add", B_DEL: "/del",
           B_SET: "/settings", B_HELP: "/help", B_USERS: "/users", B_UNSUB: "/stop", B_SUB: "/start", B_LANG: "/lang"}
 
 
@@ -1066,6 +1115,12 @@ def handle(text, chat, name=""):
 
     if not text.startswith("/"):
         waiting = PRIV["await"].pop(chat, None)
+        if waiting == "post" and owner:
+            return post_preview(chat, text)
+        if waiting == "fb":
+            return feedback_send(chat, name, text)
+        if waiting and waiting.startswith("reply:") and owner:
+            return owner_reply(chat, waiting[6:], text)
         src = detect_source(text, loose=waiting == "add") if owner and waiting != "search" else None
         if not src:                                    # обычный текст = поиск мема по описанию
             return user_request(chat, lambda: search_reply(chat, text))
@@ -1111,6 +1166,17 @@ def handle(text, chat, name=""):
             return user_request(chat, lambda: personal_digest(chat, n, lang, 24, title="Мемы из TikTok", only_src="tiktok"))
         return say("🎵 <b>Мемы из TikTok</b>: на каком языке?", chat,
                    ikb([[btn(FLAGS[l], f"tiktok:{l}") for l in LANGS], [btn("🌐 Все мои языки", "tiktok:my")]]))
+    if cmd == "/feedback":
+        if owner:
+            return say("Это кнопка для подписчиков: их сообщения приходят вам сюда.", chat, OWNER_KB)
+        PRIV["await"][chat] = "fb"
+        return say("💬 Напишите сообщение автору бота: идея, жалоба, мем, который бот не нашёл…", chat,
+                   {"force_reply": True, "input_field_placeholder": "Ваше сообщение…"})
+    if cmd == "/post" and owner:
+        PRIV["await"][chat] = "post"
+        n = len([c for c in recipients() if c != chat])
+        return say(f"📣 Напишите сообщение для подписчиков ({n} чел.). Перед отправкой покажу, как оно будет выглядеть.",
+                   chat, {"force_reply": True, "input_field_placeholder": "Текст сообщения…"})
     if cmd in ("/find", "/search"):
         if args:
             return user_request(chat, lambda: search_reply(chat, " ".join(args)))
@@ -1208,8 +1274,23 @@ def handle_cb(data, chat, mid, cb_id=None):
         new = [l for l in cur if l != rest] if rest in cur else cur + [rest]
         PRIV["langs"][chat] = [l for l in LANGS if l in new]
         return edit(chat, mid, *lang_view(chat))
+    if kind == "fb":
+        if is_owner(chat):
+            return
+        PRIV["await"][chat] = "fb"
+        return say("💬 Напишите ответ автору бота:", chat, {"force_reply": True, "input_field_placeholder": "Ваше сообщение…"})
     if not is_owner(chat):
         return
+    if kind == "rpl" and rest:
+        PRIV["await"][chat] = f"reply:{rest}"
+        who = html.escape(PRIV["subs"].get(rest, {}).get("name") or rest)
+        return say(f"↩️ Напишите ответ для {who}:", chat, {"force_reply": True, "input_field_placeholder": "Ответ…"})
+    if kind == "post":
+        tg("editMessageReplyMarkup", chat_id=chat, message_id=mid, reply_markup=json.dumps(ikb([])))
+        if rest == "send":
+            return post_send(chat)
+        PRIV.pop("draft", None)
+        return say("Отменил.", chat, OWNER_KB)
 
     if kind == "bad":
         info = STATE.get("recent", {}).get(rest)
