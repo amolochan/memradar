@@ -1018,6 +1018,56 @@ def cooldown_left(chat):
 
 
 FB_KB = ikb([[btn("💬 Ответить автору", "fb")]])
+PRIV.setdefault("posts", {})      # id -> {"text", "ts", "to": [chat], "read": {chat: "ack"|"seen"}}
+
+
+def ack_kb(pid):
+    return ikb([[btn("✅ Прочитал", f"ack:{pid}"), btn("💬 Ответить", "fb")]])
+
+
+def new_post(text, to):
+    """Запоминаем отправленное сообщение, чтобы знать, кто его прочитал. Храним последние 10."""
+    pid = hashlib.md5(f"{time.time()}{text}".encode()).hexdigest()[:8]
+    PRIV["posts"][pid] = {"text": text[:60], "ts": time.time(), "to": list(to), "read": {}}
+    for old in sorted(PRIV["posts"], key=lambda k: PRIV["posts"][k]["ts"])[:-10]:
+        PRIV["posts"].pop(old, None)
+    return pid
+
+
+def uname(chat):
+    return html.escape(PRIV["subs"].get(chat, {}).get("name") or chat)
+
+
+def mark_read(chat, pid, how):
+    """how: ack — нажал «Прочитал»; seen — после сообщения был в боте (значит, видел чат)."""
+    p = PRIV["posts"].get(pid)
+    if not p or chat not in p["to"] or p["read"].get(chat) == "ack" or (how == "seen" and chat in p["read"]):
+        return
+    p["read"][chat] = how
+    icon = "✅" if how == "ack" else "👀"
+    what = "прочитал сообщение" if how == "ack" else "заходил в бота после сообщения"
+    say(f"{icon} {uname(chat)} {what} «{html.escape(p['text'])}»", owner_chat(),
+        ikb([[btn("📊 Кто прочитал", f"pstat:{pid}")]]))
+
+
+def touch(chat):
+    """Любое действие подписчика после сообщения = он открывал чат с ботом."""
+    for pid, p in list(PRIV["posts"].items()):
+        if time.time() - p["ts"] < 7 * 86400:
+            mark_read(chat, pid, "seen")
+
+
+def post_stat(pid):
+    p = PRIV["posts"].get(pid)
+    if not p:
+        return "Это сообщение уже слишком старое."
+    lines = [f"📊 <b>«{html.escape(p['text'])}»</b>"]
+    for c in p["to"]:
+        st = p["read"].get(c)
+        lines.append(f"{'✅ прочитал' if st == 'ack' else '👀 заходил в бота' if st == 'seen' else '⏳ пока нет'} — {uname(c)}")
+    acks = sum(v == "ack" for v in p["read"].values())
+    lines.append(f"\nПрочитали: {acks} из {len(p['to'])}, заходили в бота: {len(p['read']) - acks}")
+    return "\n".join(lines)
 
 
 def post_preview(chat, text):
@@ -1032,18 +1082,20 @@ def post_send(chat):
     if not text:
         return say("Черновик не найден, нажмите «📣 Написать подписчикам» ещё раз.", chat, OWNER_KB)
     ok = fail = 0
-    for c in recipients():
-        if c == chat:
-            continue
-        j = say(f"📣 <b>Сообщение от автора бота</b>\n\n{html.escape(text)}", c, FB_KB) or {}
+    to = [c for c in recipients() if c != chat]
+    pid = new_post(text, [])
+    for c in to:
+        j = say(f"📣 <b>Сообщение от автора бота</b>\n\n{html.escape(text)}", c, ack_kb(pid)) or {}
         if j.get("ok"):
             ok += 1
+            PRIV["posts"][pid]["to"].append(c)
         else:
             fail += 1
             if j.get("error_code") == 403 and c in PRIV["subs"]:
                 PRIV["subs"][c]["active"] = False          # заблокировал бота
     say(f"✅ Отправлено: {ok}" + (f", не дошло: {fail} (заблокировали бота)" if fail else "") +
-        "\nОтветы придут сюда, под каждым будет кнопка «↩️ Ответить».", chat, OWNER_KB)
+        "\nКогда кто-то прочитает, я напишу. Ответы придут сюда с кнопкой «↩️ Ответить».", chat,
+        ikb([[btn("📊 Кто прочитал", f"pstat:{pid}")]]))
 
 
 def feedback_send(chat, name, text):
@@ -1057,8 +1109,10 @@ def feedback_send(chat, name, text):
 
 
 def owner_reply(chat, to, text):
-    j = say(f"💬 <b>Ответ автора бота:</b>\n\n{html.escape(text[:3500])}", to, FB_KB) or {}
-    say("✅ Ответ отправлен." if j.get("ok") else "⚠️ Не дошло: пользователь заблокировал бота.", chat, OWNER_KB)
+    pid = new_post(text, [to])
+    j = say(f"💬 <b>Ответ автора бота:</b>\n\n{html.escape(text[:3500])}", to, ack_kb(pid)) or {}
+    say("✅ Ответ отправлен, напишу, когда прочитает." if j.get("ok")
+        else "⚠️ Не дошло: пользователь заблокировал бота.", chat, OWNER_KB)
 
 
 def search_reply(chat, query):
@@ -1111,6 +1165,8 @@ def handle(text, chat, name=""):
     if chat in PRIV["banned"]:
         return
     owner = is_owner(chat)
+    if not owner:
+        touch(chat)
     text = SIMPLE.get(text, text)
 
     if not text.startswith("/"):
@@ -1252,6 +1308,12 @@ def handle_cb(data, chat, mid, cb_id=None):
     if chat in PRIV["banned"]:
         return
     kind, _, rest = data.partition(":")
+    if kind == "ack":
+        mark_read(chat, rest, "ack")
+        tg("editMessageReplyMarkup", chat_id=chat, message_id=mid, reply_markup=json.dumps(FB_KB))
+        return
+    if not is_owner(chat):
+        touch(chat)
     if kind in ("top", "hot", "video", "tiktok"):
         lang = rest if rest in LANGS else "all"
         if kind == "tiktok":
@@ -1281,6 +1343,8 @@ def handle_cb(data, chat, mid, cb_id=None):
         return say("💬 Напишите ответ автору бота:", chat, {"force_reply": True, "input_field_placeholder": "Ваше сообщение…"})
     if not is_owner(chat):
         return
+    if kind == "pstat":
+        return say(post_stat(rest), chat, OWNER_KB)
     if kind == "rpl" and rest:
         PRIV["await"][chat] = f"reply:{rest}"
         who = html.escape(PRIV["subs"].get(rest, {}).get("name") or rest)
