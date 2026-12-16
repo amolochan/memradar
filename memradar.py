@@ -120,7 +120,8 @@ STATE.setdefault("offset", 0)
 STATE.setdefault("last_digest", 0)
 SET = SRC.setdefault("settings", {})
 for k, v in {"every_hours": 4, "count": 8, "max_per_source": 2, "window_hours": 24, "paused": False,
-             "user_cooldown_min": 0, "laugh": "strict", "tiktok_every_hours": 24}.items():
+             "user_cooldown_min": 0, "laugh": "strict", "tiktok_every_hours": 24,
+             "activity": "live"}.items():
     SET.setdefault(k, v)
 SRC.setdefault("telegram", {l: [] for l in LANGS})
 SRC.setdefault("lemmy", [])
@@ -832,6 +833,7 @@ def settings_view():
     text = (f"<b>⚙️ Настройки</b>\nПодборка: каждые <b>{SET['every_hours']} ч</b>, по <b>{SET['count']}</b> мемов\n"
             f"Друзья могут запрашивать вручную: {'без ограничений' if not SET['user_cooldown_min'] else 'раз в ' + str(SET['user_cooldown_min']) + ' мин'}\n"
             f"Фильтр по реакциям: <b>{LAUGH_MODES[SET['laugh']]}</b>\n"
+            f"Действия подписчиков: <b>{'присылать сразу' if SET['activity'] == 'live' else 'только в журнале'}</b>\n"
             f"Статус: {'⏸ на паузе' if SET['paused'] else '▶️ работает'}\n\nНажмите, чтобы изменить:")
     kb = ikb([
         [btn(on(SET["every_hours"] == h, f"каждые {h} ч" if h == 2 else f"{h} ч"), f"every:{h}") for h in (2, 4, 6)],
@@ -839,6 +841,8 @@ def settings_view():
         [btn(on(SET["count"] == c, f"{c} мемов" if c == 5 else str(c)), f"count:{c}") for c in (5, 8, 10, 15)],
         [btn(on(SET["user_cooldown_min"] == m, "друзья: без лимита" if m == 0 else f"{m} мин"), f"cool:{m}") for m in (0, 2, 10)],
         [btn(on(SET["laugh"] == k, v), f"laugh:{k}") for k, v in LAUGH_MODES.items()],
+        [btn(on(SET["activity"] == "live", "👤 присылать действия"), "act:live"),
+         btn(on(SET["activity"] == "log", "👤 только журнал"), "act:log")],
         [btn("▶️ Включить рассылку", "resume") if SET["paused"] else btn("⏸ Пауза", "pause")],
         [btn("🧪 Проверить источники", "test"), btn("♻️ Забыть историю", "reset")],
     ])
@@ -854,7 +858,8 @@ def users_view():
         lines.append(f"\nОтписались: {len(off)}")
     if PRIV["banned"]:
         lines.append(f"Заблокированы: {len(PRIV['banned'])}")
-    rows = [[btn(f"🚫 {v.get('name', k)[:28]}", f"ban:{k}")] for k, v in active.items()]
+    rows = [[btn("📜 Журнал действий", "actlog")]]
+    rows += [[btn(f"🚫 {v.get('name', k)[:28]}", f"ban:{k}")] for k, v in active.items()]
     rows += [[btn(f"✅ Разблокировать {name[:20]}", f"unban:{k}")] for k, name in PRIV["banned"].items()]
     return "\n".join(lines) + ("\n\nНажмите на человека, чтобы заблокировать." if active else ""), ikb(rows + [[btn("✅ Готово", "close")]])
 
@@ -1050,6 +1055,52 @@ def mark_read(chat, pid, how):
         ikb([[btn("📊 Кто прочитал", f"pstat:{pid}")]]))
 
 
+PRIV.setdefault("activity", [])   # [[ts, chat, что сделал]] — последние 300 действий подписчиков
+CB_NAMES = {"top": "🔥 Топ", "hot": "⚡ Залетает сейчас", "video": "🎬 Видео", "tiktok": "🎵 TikTok", "lang": "🌐 язык",
+            "fb": "💬 «Ответить автору»", "ack": "✅ «Прочитал»", "close": "закрыл меню"}
+
+
+def log_action(chat, what):
+    """Журнал действий подписчиков; в режиме live каждое действие сразу приходит владельцу."""
+    PRIV["activity"] = (PRIV["activity"] + [[int(time.time()), chat, what[:120]]])[-300:]
+    if SET.get("activity") == "live" and owner_chat():
+        tg("sendMessage", chat_id=owner_chat(), text=f"👤 {uname(chat)}: {html.escape(what[:200])}",
+           parse_mode="HTML", disable_notification="true")         # тихо, без звука
+
+
+def describe_text(text, waiting):
+    if waiting == "fb":
+        return "написал автору (сообщение пришло отдельно)"
+    if text.startswith("/"):
+        names = {v: k for k, v in SIMPLE.items()}
+        return f"нажал {names.get(text.split()[0], text.split()[0])}"
+    return f"🔎 искал мем «{text}»"
+
+
+def describe_cb(data):
+    kind, _, rest = data.partition(":")
+    name = CB_NAMES.get(kind, kind)
+    return f"нажал {name}" + (f" {FLAGS.get(rest, rest)}" if rest and kind in ("top", "hot", "video", "tiktok", "lang") else "")
+
+
+def activity_view():
+    rows = PRIV["activity"][-40:]
+    if not rows:
+        return "📜 Действий пока не было."
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    kyiv = ZoneInfo("Europe/Kyiv")
+    out, day = ["📜 <b>Последние действия подписчиков</b> (время киевское)"], ""
+    for ts, c, what in rows:
+        t = datetime.fromtimestamp(ts, kyiv)
+        d = t.strftime("%d.%m")
+        if d != day:
+            out.append(f"\n<b>{d}</b>")
+            day = d
+        out.append(f"{t.strftime('%H:%M')} {uname(c)}: {html.escape(what)}")
+    return "\n".join(out)[-4000:]
+
+
 def touch(chat):
     """Любое действие подписчика после сообщения = он открывал чат с ботом."""
     for pid, p in list(PRIV["posts"].items()):
@@ -1165,9 +1216,10 @@ def handle(text, chat, name=""):
     if chat in PRIV["banned"]:
         return
     owner = is_owner(chat)
+    text = SIMPLE.get(text, text)
     if not owner:
         touch(chat)
-    text = SIMPLE.get(text, text)
+        log_action(chat, describe_text(text, PRIV["await"].get(chat)))
 
     if not text.startswith("/"):
         waiting = PRIV["await"].pop(chat, None)
@@ -1308,6 +1360,8 @@ def handle_cb(data, chat, mid, cb_id=None):
     if chat in PRIV["banned"]:
         return
     kind, _, rest = data.partition(":")
+    if not is_owner(chat):
+        log_action(chat, describe_cb(data))
     if kind == "ack":
         mark_read(chat, rest, "ack")
         tg("editMessageReplyMarkup", chat_id=chat, message_id=mid, reply_markup=json.dumps(FB_KB))
@@ -1343,6 +1397,11 @@ def handle_cb(data, chat, mid, cb_id=None):
         return say("💬 Напишите ответ автору бота:", chat, {"force_reply": True, "input_field_placeholder": "Ваше сообщение…"})
     if not is_owner(chat):
         return
+    if kind == "actlog":
+        return say(activity_view(), chat, OWNER_KB)
+    if kind == "act" and rest in ("live", "log"):
+        SET["activity"] = rest
+        return edit(chat, mid, *settings_view())
     if kind == "pstat":
         return say(post_stat(rest), chat, OWNER_KB)
     if kind == "rpl" and rest:
